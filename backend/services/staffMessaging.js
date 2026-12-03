@@ -91,7 +91,7 @@ export const staffMessageFilter = async (staff) => {
 
 export const messageForStaff = (message) => Object.fromEntries([
   "_id", "hospitalId", "conversationType", "content", "messageType", "tokenId", "patientId", "departmentId",
-  "recipientStaffId", "sender", "senderName", "senderRole", "createdAt", "readBy",
+  "recipientStaffId", "sender", "senderName", "senderRole", "createdAt", "readBy", "attachmentKind",
 ].filter((key) => message[key] !== undefined).map((key) => [key, message[key]]));
 
 export const emitStaffMessage = async (io, message) => {

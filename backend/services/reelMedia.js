@@ -49,16 +49,22 @@ function magicType(buffer) {
   if (buffer.length >= 4 && buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && buffer.includes(Buffer.from('webm'))) return 'video/webm';
   throw invalid('Only genuine MP4 or WebM uploads are supported', 415);
 }
-export async function receiveVideo(req, reelId, uploadId) {
+export async function receiveVideo(req, reelId, uploadId, format = 'reel') {
   if (!UUID.test(uploadId || '')) throw invalid('Invalid upload ID');
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  if (!['video/mp4', 'video/webm'].includes(mime)) throw invalid('Content-Type must be video/mp4 or video/webm', 415);
+  const allowed = format === 'audio-episode' ? ['audio/mp4', 'audio/x-m4a']
+    : format === 'video-episode' ? ['video/mp4'] : ['video/mp4', 'video/webm'];
+  if (!allowed.includes(mime)) throw invalid('Unsupported media type for this publication', 415);
   const max = limit('REELS_MAX_UPLOAD_BYTES', 200 * 1024 * 1024, 1024 * 1024 * 1024);
   const declared = req.headers['content-length'];
   if (declared !== undefined && (!/^\d+$/.test(String(declared)) || Number(declared) > max)) throw invalid('Upload exceeds byte limit', 413);
   const directory = await checked(path.join(safeReelDirectory(reelId), 'originals'), { directory: true });
+  if (format !== 'reel') {
+    const disk = await fs.statfs(directory, { bigint: true });
+    if (disk.bavail * disk.bsize < BigInt(2 * 1024 ** 3 + max * 2)) throw invalid('Episode storage is temporarily full', 507);
+  }
   const temporary = path.join(directory, `${uploadId}.part`);
-  const destination = path.join(directory, `${uploadId}${mime === 'video/mp4' ? '.mp4' : '.webm'}`);
+  const destination = path.join(directory, `${uploadId}${mime === 'video/webm' ? '.webm' : '.mp4'}`);
   const hash = createHash('sha256');
   let bytes = 0; let header = Buffer.alloc(0); let created = false;
   const file = await fs.open(temporary, 'wx', 0o600); created = true;
@@ -70,7 +76,7 @@ export async function receiveVideo(req, reelId, uploadId) {
       hash.update(chunk); callback(null, chunk);
     } });
     await pipeline(req, meter, file.createWriteStream());
-    if (!bytes || magicType(header) !== mime) throw invalid('Video content does not match Content-Type', 415);
+    if (!bytes || magicType(header) !== (format === 'audio-episode' ? 'video/mp4' : mime)) throw invalid('Media content does not match Content-Type', 415);
     // link is exclusive, unlike rename, so retrying an upload ID cannot overwrite an original.
     await fs.link(temporary, destination);
     await fs.unlink(temporary);
@@ -185,6 +191,45 @@ export async function probeVideo(inputPath) {
     metadata.format.duration = durationFromWebmPackets(packets, count);
   }
   return validateProbeMetadata(metadata);
+}
+const episodeInputOptions = ['-max_alloc', '268435456', '-max_pixels', '8294400', '-protocol_whitelist', 'file', '-format_whitelist', 'mov'];
+
+export async function probeEpisode(inputPath, format) {
+  await checked(inputPath);
+  const audioOnly = format === 'audio-episode';
+  const max = audioOnly ? 1800 : 900;
+  const metadata = JSON.parse(await run('ffprobe', ['-v', 'error', ...episodeInputOptions, '-show_format', '-show_streams', '-of', 'json', inputPath]));
+  const duration = Number(metadata.format?.duration);
+  if (!Number.isFinite(duration) || duration <= 0 || duration > max) throw invalid(`Episode must be up to ${max / 60} minutes`);
+  const video = metadata.streams?.filter(stream => stream.codec_type === 'video' && !stream.disposition?.attached_pic) || [];
+  const audio = metadata.streams?.filter(stream => stream.codec_type === 'audio') || [];
+  if (audio.length > 1 || audio.some(stream => stream.codec_name !== 'aac')) throw invalid('Use a single AAC audio track');
+  if (audioOnly) {
+    if (video.length || audio.length !== 1) throw invalid('Choose an audio-only AAC M4A file');
+    return { duration };
+  }
+  if (video.length !== 1 || video[0].codec_name !== 'h264') throw invalid('Choose an MP4 with one H.264 video track');
+  const { width, height } = validateProbeMetadata({ ...metadata, format: { ...metadata.format, duration: 1 } });
+  return { duration, width, height };
+}
+
+export async function processEpisode(reelId, inputPath, jobId, format) {
+  if (!UUID.test(jobId || '') || !contained(safeReelDirectory(reelId), path.resolve(inputPath))) throw invalid('Invalid episode media job');
+  const metadata = await probeEpisode(inputPath, format);
+  const jobs = await checked(path.join(safeReelDirectory(reelId), 'jobs'), { directory: true });
+  const outputDirectory = path.join(jobs, jobId);
+  await fs.mkdir(outputDirectory, { mode: 0o700 });
+  try {
+    const maps = format === 'audio-episode' ? ['-map', '0:a:0'] : ['-map', '0:V:0', '-map', '0:a:0?'];
+    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', ...episodeInputOptions, '-i', inputPath,
+      ...maps, '-t', String(metadata.duration), '-map_metadata', '-1', '-map_chapters', '-1', '-c', 'copy',
+      '-movflags', '+faststart', path.join(outputDirectory, 'episode.mp4')], outputDirectory);
+    if (await directorySize(outputDirectory) > limit('REELS_MAX_OUTPUT_BYTES', 512 * 1024 * 1024, 1024 * 1024 * 1024)) throw invalid('Processed episode exceeds byte limit');
+    return { ...metadata, outputDirectory };
+  } catch (error) {
+    await cleanupReelJob(reelId, jobId);
+    throw error;
+  }
 }
 export async function processVideo(reelId, inputPath, thumbnailSeconds = 0, jobId = randomUUID()) {
   if (!UUID.test(jobId || '')) throw invalid('Invalid processing job ID');

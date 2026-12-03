@@ -1,7 +1,9 @@
 import mongoose from "mongoose";
+import { chatAttachmentFields } from "../services/chatAttachment.js";
 
 const messageSchema = new mongoose.Schema(
 	{
+		...chatAttachmentFields,
 		author: {
 			type: mongoose.Schema.Types.ObjectId,
 			required: true,

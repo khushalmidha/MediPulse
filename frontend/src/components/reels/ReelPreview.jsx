@@ -10,7 +10,7 @@ export default function ReelPreview({ reel }) {
     const node = video.current, src = mediaUrl(reel.playbackUrl)
     let hls
     setError('')
-    if (!src) { setError('The video will be available after processing.'); return }
+    if (!src) { setError('The recording will be available after processing.'); return }
     if (/\.m3u8(?:\?|$)/i.test(src) && !node.canPlayType('application/vnd.apple.mpegurl')) {
       if (Hls.isSupported()) {
         hls = new Hls({ xhrSetup: xhr => { xhr.withCredentials = true } })
@@ -22,5 +22,7 @@ export default function ReelPreview({ reel }) {
     document.addEventListener('visibilitychange', pauseWhenHidden)
     return () => { document.removeEventListener('visibilitychange', pauseWhenHidden); node.pause(); hls?.destroy(); node.removeAttribute('src'); node.load() }
   }, [reel.playbackUrl])
-  return <>{error && <p role="alert" className="reels-note">{error}</p>}<video ref={video} className="reel-preview" controls playsInline preload="metadata" poster={mediaUrl(reel.thumbnailUrl)} aria-label={`Preview: ${reel.title}`} /></>
+  return <>{error && <p role="alert" className="reels-note">{error}</p>}{reel.mediaFormat === 'audio-episode'
+    ? <audio ref={video} className="w-full" controls preload="none" aria-label={`Listen: ${reel.title}`} />
+    : <video ref={video} className="reel-preview" controls playsInline preload="metadata" poster={mediaUrl(reel.thumbnailUrl)} aria-label={`Preview: ${reel.title}`} />}</>
 }

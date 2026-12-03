@@ -4,6 +4,7 @@ const options = { timestamps: true, autoIndex: false, autoCreate: false };
 const make = (name, schema) => mongoose.models[name] || mongoose.model(name, schema);
 const reel = new Schema({
   doctorId: { type: Schema.Types.ObjectId, ref: 'Doctor', required: true },
+  mediaFormat: { type: String, enum: ['reel', 'audio-episode', 'video-episode'] },
   creationKey: { type: String, required: true }, creationFingerprint: String,
   title: { type: String, required: true, maxlength: 120 }, caption: { type: String, maxlength: 2000 },
   topics: { type: [String], default: [] }, language: { type: String, default: 'en' },

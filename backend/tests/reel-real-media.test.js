@@ -4,7 +4,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { probeVideo, processVideo } from '../services/reelMedia.js';
+import { randomUUID } from 'node:crypto';
+import { probeVideo, processVideo, probeEpisode, processEpisode } from '../services/reelMedia.js';
 import { embedReelText } from '../services/reelEmbedding.js';
 import { cosine } from '../services/reelRanking.js';
 
@@ -38,4 +39,35 @@ test('actual pinned multilingual HF embeddings are normalized and related across
   for (const title of texts) { const result = await embedReelText({ title, language: 'en' }); assert.equal(result.dimension, 384); vectors.push(result.vector); }
   assert.ok(Math.abs(Math.hypot(...vectors[0]) - 1) < .01);
   assert.ok(cosine(vectors[0], vectors[1]) > cosine(vectors[0], vectors[2]), 'Related Hindi/English examples should be closer than this dental example');
+});
+
+test('long video and audio produce playable episode files while Reels keep their five-minute limit', { skip: !enabled, timeout: 120000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'medipulse-episodes-'));
+  const old = process.env.REELS_MEDIA_ROOT;
+  process.env.REELS_MEDIA_ROOT = root;
+  const id = 'd'.repeat(24);
+  const originals = path.join(root, id, 'originals');
+  await fs.mkdir(originals, { recursive: true });
+  try {
+    const ffmpeg = process.env.REELS_FFMPEG_PATH || (await import('ffmpeg-static')).default;
+    for (const [format, sourceOptions, seconds] of [
+      ['audio-episode', ['-i', 'anullsrc=r=8000:cl=mono', '-c:a', 'aac'], 601],
+      ['video-episode', ['-i', 'color=s=32x32:r=1', '-c:v', 'libx264'], 301],
+    ]) {
+      const source = path.join(originals, format + '.mp4');
+      const generated = spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', ...sourceOptions, '-t', String(seconds), source], { timeout: 40000 });
+      assert.equal(generated.status, 0, generated.stderr?.toString());
+      await assert.rejects(probeVideo(source));
+      const media = await processEpisode(id, source, randomUUID(), format);
+      const output = path.join(media.outputDirectory, 'episode.mp4');
+      const result = await probeEpisode(output, format);
+      assert.ok(Math.abs(result.duration - seconds) < 1);
+      const decoded = spawnSync(ffmpeg, ['-v', 'error', '-i', output, '-t', '1', '-f', 'null', '-'], { timeout: 15000 });
+      assert.equal(decoded.status, 0, decoded.stderr?.toString());
+      await assert.rejects(probeEpisode(output, format === 'audio-episode' ? 'video-episode' : 'audio-episode'));
+    }
+  } finally {
+    if (old === undefined) delete process.env.REELS_MEDIA_ROOT; else process.env.REELS_MEDIA_ROOT = old;
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

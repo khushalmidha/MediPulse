@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
+import { ChatAttachment, ChatAttachmentComposer } from "../../components/ChatAttachments";
 import {
   BellRing,
   Building2,
@@ -518,6 +519,8 @@ const StaffCommunication = () => {
                         <span>· {formatTime(item.createdAt)}</span>
                       </div>
                       <p className="mp-staff-bubble-content">{item.content}</p>
+                      {item.attachmentKind && <ChatAttachment kind={item.attachmentKind}
+                        src={`${BACKEND_URL}/api/staff-messages/media/${item._id}`} />}
                     </article>
                   </div>
                 );
@@ -549,6 +552,18 @@ const StaffCommunication = () => {
               {sending ? "Sending..." : "Send"}
             </Button>
           </form>
+          {activeTab !== "lab" && <ChatAttachmentComposer
+            key={[staffId, conversationType, tokenId, departmentId, recipientStaffId].join(":")}
+            endpoint={`${BACKEND_URL}/api/staff-messages/media`}
+            params={{
+              conversationType,
+              tokenId: activeTab === "patient_context" ? tokenId : undefined,
+              departmentId: activeTab === "department" ? departmentId : undefined,
+              recipientStaffId: activeTab === "direct" ? recipientStaffId : undefined,
+            }}
+            disabled={loading || (activeTab === "patient_context" && !tokenId) || (activeTab === "department" && !departmentId) || (activeTab === "direct" && !recipientStaffId)}
+            onSent={() => loadMessages()}
+          />}
         </section>
       </div>
     </main>

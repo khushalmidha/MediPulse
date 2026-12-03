@@ -1,0 +1,26 @@
+.mp-chat-attachments {
+  display: grid;
+  gap: .5rem;
+  min-width: 0;
+}
+.mp-chat-attachment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.mp-chat-attachment-actions button {
+  min-height: 44px;
+}
+.mp-chat-photo {
+  display: block;
+  max-width: min(100%, 18rem);
+  max-height: 12rem;
+  margin-block: .375rem;
+  object-fit: contain;
+  border-radius: .5rem;
+}
+.mp-chat-audio {
+  display: block;
+  width: min(100%, 18rem);
+  margin-block: .375rem;
+}

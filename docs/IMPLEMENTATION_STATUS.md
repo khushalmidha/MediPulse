@@ -1,5 +1,11 @@
 # Implementation status - final scope reconciliation, 23 October 2026
 
+## Care and communication release candidate - 4 December 2026
+
+Local candidate implements photo and voice-note attachments for community, staff and active call chats, a verified-doctor Episodes option, a patient Care Guide with clinician-approved visit plans, and mobile chat layout fixes. Antigravity CLI Gemini 4 Hydrogen High supplied a bounded staff CSS review from an isolated source copy. Astra Medium reviewed the clinical workflow. Personalized symptom-based guidance, generated diet and activity drafts, and home remedies remain a separate qualified-review workflow. See CARE_MEDIA_RELEASE.md for the verified scope and the remaining checks.
+
+Frontend build, affected lint, 62 UI units and six desktop/mobile browser regressions pass. Actual FFmpeg tests validate short HLS and long AAC/H.264 output. Isolated Mongo/Redis integration verifies persistent community photo authorization and moderator removal, plus verified-author audio episode upload, processing, publication and range playback. Staff authorization and the real call socket path also pass focused synthetic tests. The current AWS updater holds model changes for a paired manual release. Physical-device and EC2 media acceptance remain open.
+
 ## AWS auto-deployment enabled; teal community theme live - 21 November 2026
 
 Owner executed the exact installer on the existing MediPulse instance using AWS-RunShellScript; supplied Console screenshot shows command80aa414b-c045-4b1a-9cb1-da67df06fc30 Success,1target,0errors. The pinned installer enables/checks the two-minute timer and starts the first asynchronous build. Public AWS verification confirms __deployment.json reports frontend29d06f09cb73a061fe9b9ae152bb929cde47f4c0, backend7b051cbca5e2acd79410693ef85aed138f9e572a and successful publication2026-11-20T18:29:49Z. The actual new main/community chunks contain the teal card stripe and no old red card stripe; backend readiness remains200/ready. Frontend-only deployment preserved the backend release.

@@ -171,6 +171,11 @@ export default function useConsultationMedia(appointmentId, role, onLeave) {
       "appointment:renegotiate": payload => { if (current() && payload.appointmentId === appointmentId && role === "doctor") { closePeer(); negotiating = false; offer().catch(failNegotiation); } },
       "appointment:media-state": payload => { if (current() && payload.appointmentId === appointmentId) setRemoteMedia({ muted: payload.muted, cameraOff: payload.cameraOff }); },
       "appointment:chat-message": payload => { if (current() && payload.appointmentId === appointmentId && typeof payload.text === "string") setMessages(items => [...items, { ...payload, own: false }].slice(-100)); },
+      "appointment:chat-attachment": payload => {
+        if (!current() || payload.appointmentId !== appointmentId) return;
+        const blob = new Blob([payload.bytes], { type: payload.mime });
+        setMessages(items => [...items, { blob, attachmentKind: payload.attachmentKind, own: false }].slice(-100));
+      },
     };
     for (const [event, handler] of Object.entries(handlers)) socket.on(event, handler);
     if (!socket.connected) socket.connect();
@@ -232,8 +237,17 @@ export default function useConsultationMedia(appointmentId, role, onLeave) {
     if (!value || !ready || !socket.connected) { setChatNotice("Message not sent. Reconnect before sending."); return false; }
     socket.emit("appointment:chat-message", { appointmentId, text: value }); setMessages(items => [...items, { text: value, own: true, timestamp: new Date().toISOString() }].slice(-100)); setChatNotice(""); return true;
   };
+  const sendAttachment = async (blob, signal) => {
+    const socket = getSocket();
+    if (!ready || !socket.connected) throw new Error("Reconnect the call before sending.");
+    const bytes = await blob.arrayBuffer();
+    if (signal.aborted) return;
+    const result = await socket.timeout(12000).emitWithAck("appointment:chat-attachment", { appointmentId, mime: blob.type, bytes });
+    if (!result?.ok) throw new Error(result?.message || "Attachment could not be sent.");
+    if (alive.current) setMessages(items => [...items, { blob, attachmentKind: result.attachmentKind, own: true }].slice(-100));
+  };
   const clearPlaybackNotice = () => setNotice(value => value.startsWith("Press Play audio") ? "" : value);
   const resumeAudio = async () => { try { await remoteVideo.current?.play(); clearPlaybackNotice(); } catch { setNotice("Press Play audio to hear the other participant."); } };
   return { localVideo, remoteVideo, attachLocalVideo, attachRemoteVideo, clearPlaybackNotice, resumeAudio, status, error, notice, relayNotice, visit, ready, muted, cameraOff, remoteMedia, deviceBusy, messages, chatNotice,
-    toggleMic, toggleCamera, sendMessage, stop: () => stopRef.current("left"), retry: () => setAttempt(value => value + 1) };
+    toggleMic, toggleCamera, sendMessage, sendAttachment, stop: () => stopRef.current("left"), retry: () => setAttempt(value => value + 1) };
 }

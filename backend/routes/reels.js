@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs';
 import asyncHandler from '../middleware/asyncHandler.js';
 import userValidation from '../middleware/validateUser.js';
 import { Reel, ReelComment, ReelReport } from '../model/reel.js';
-import { safeReelDirectory, receiveVideo, probeVideo } from '../services/reelMedia.js';
+import { safeReelDirectory, receiveVideo, probeVideo, probeEpisode } from '../services/reelMedia.js';
 import * as service from '../services/reelService.js';
 const router = Router();
 const wrap = asyncHandler;
@@ -40,6 +40,7 @@ router.get('/media/:id/:jobId/*', wrap(async (req, res, next) => {
   }
   if (filename.endsWith('.m3u8')) res.type('application/vnd.apple.mpegurl');
   if (filename.endsWith('.ts')) res.type('video/mp2t');
+  if (filename === 'episode.mp4' && reel.mediaFormat === 'audio-episode') res.type('audio/mp4');
   res.set('X-Content-Type-Options', 'nosniff'); res.sendFile(file, error => { if (error) next(service.reelError(error.status || 500, 'Media unavailable')); });
 }));
 router.put('/:id/upload', wrap(async (req, res) => {
@@ -54,9 +55,10 @@ router.put('/:id/upload', wrap(async (req, res) => {
   }
   let received;
   try {
-    received = await receiveVideo(req, String(current._id), randomUUID());
+    received = await receiveVideo(req, String(current._id), randomUUID(), current.mediaFormat);
     if (replay) { if (received.sha256 !== stored.sourceHash) throw service.reelError(409, 'Upload key was used for different video content'); await fs.unlink(received.path); return res.json({ reel: (await service.serializeReels([current], req.auth))[0], replay: true }); }
-    await probeVideo(received.path);
+    if (current.mediaFormat && current.mediaFormat !== 'reel') await probeEpisode(received.path, current.mediaFormat);
+    else await probeVideo(received.path);
     const reel = await service.finalizeUpload(req.auth, current, received, key, uploadToken); res.json({ reel: (await service.serializeReels([reel], req.auth))[0] });
   } catch (error) {
     if (received?.path) await fs.unlink(received.path).catch(() => {});

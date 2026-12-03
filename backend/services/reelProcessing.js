@@ -4,7 +4,7 @@ import { Reel } from '../model/reel.js';
 import OutboxJob from '../model/outboxJob.js';
 import { moneyTransaction } from './moneyTransaction.js';
 import { featureEnabled } from './reelService.js';
-import { processVideo, cleanupReelJob } from './reelMedia.js';
+import { processVideo, processEpisode, cleanupReelJob } from './reelMedia.js';
 import { embedReelText } from './reelEmbedding.js';
 
 // Shared durable outbox provides retry/backoff, leases, heartbeat and dead-letter state.
@@ -27,7 +27,9 @@ export async function processReelJob(job, testDependencies) {
   try {
     const embedding = await embed({ title: reel.title, caption: reel.caption, topics: reel.topics, language: reel.language });
     if (embedding.dimension !== 384 || embedding.vector?.length !== 384 || embedding.vector.some(x => !Number.isFinite(x))) throw new Error('Invalid embedding');
-    media = await transcode(String(reel._id), reel.sourcePath, reel.thumbnailSeconds, jobId);
+    media = reel.mediaFormat && reel.mediaFormat !== 'reel'
+      ? await processEpisode(String(reel._id), reel.sourcePath, jobId, reel.mediaFormat)
+      : await transcode(String(reel._id), reel.sourcePath, reel.thumbnailSeconds, jobId);
     const committed = await moneyTransaction(async session => {
       const lease = await OutboxJob.updateOne(owned(), { $inc: { 'payload.commitFence': 1 } }, { session });
       if (!lease.matchedCount) return false;

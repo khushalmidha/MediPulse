@@ -1,9 +1,11 @@
 import mongoose from "mongoose";
+import { chatAttachmentFields } from "../services/chatAttachment.js";
 
 const objectId = mongoose.Schema.Types.ObjectId;
 
 const staffMessageSchema = new mongoose.Schema(
   {
+    ...chatAttachmentFields,
     hospitalId: { type: objectId, ref: "Hospital", required: true, index: true },
     conversationType: {
       type: String,

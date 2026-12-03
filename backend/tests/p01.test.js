@@ -160,11 +160,12 @@ const httpApp = async (t) => {
   const server = createServer(app).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  return async (path, actor, body, method) => {
+  return async (path, actor, body, method, contentType = "application/json") => {
     const token = actor ? await sessionToken(actor, ["user", "doctor"].includes(actor.role) ? actor.role : "staff") : null;
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: method || (body ? "POST" : "GET"),
-      headers: { "Content-Type": "application/json", "Idempotency-Key": `p01-${Math.random().toString(16).slice(2)}`, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
-    return { status: response.status, body: await response.json() };
+      headers: { "Content-Type": contentType, "Idempotency-Key": `p01-${Math.random().toString(16).slice(2)}`, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined });
+    const returnedType = response.headers.get("content-type") || "";
+    return { status: response.status, body: returnedType.includes("application/json") ? await response.json() : Buffer.from(await response.arrayBuffer()) };
   };
 };
 const actor = (records, who) => records.get(HospitalStaff).find((staff) => staff._id === who);
@@ -307,6 +308,38 @@ test("REST message list and read acknowledgements do not expose unrelated privat
   assert.equal(valid.body.items.length, 1);
 });
 
+test("direct chat attachment bytes require the same participant and tenant as the message", async t => {
+  const records = fixture(t), request = await httpApp(t);
+  const attachment = Buffer.from([255, 216, 255, 219]);
+  records.get(StaffMessage).push({
+    _id: id(60), hospitalId: H, conversationType: "direct", sender: DOC, recipientStaffId: NURSE,
+    content: "Photo", attachmentKind: "photo", attachmentMime: "image/jpeg", attachmentBytes: attachment,
+  });
+  for (const staff of [ADMIN, OTHERNURSE, FOREIGN]) {
+    assert.equal((await request(`/messages/media/${id(60)}`, actor(records, staff))).status, 404);
+  }
+  const received = await request(`/messages/media/${id(60)}`, actor(records, NURSE));
+  assert.equal(received.status, 200);
+  assert.deepEqual(received.body, attachment);
+  const history = await request("/messages", actor(records, NURSE));
+  assert.equal(history.body.items[0].attachmentKind, "photo");
+  assert.equal(history.body.items[0].attachmentBytes, undefined);
+});
+
+test("staff can upload a private photo to an eligible recipient, while foreign uploads are refused", async t => {
+  const records = fixture(t), request = await httpApp(t);
+  const photo = Buffer.from([255, 216, 255, 219]);
+  const endpoint = "/messages/media?conversationType=direct&recipientStaffId=";
+  const denied = await request(endpoint + FOREIGN, actor(records, DOC), photo, "POST", "image/jpeg");
+  assert.equal(denied.status, 404);
+  assert.equal(StaffMessage.create.mock.callCount(), 0);
+  const sent = await request(endpoint + NURSE, actor(records, DOC), photo, "POST", "image/jpeg");
+  assert.equal(sent.status, 201);
+  assert.equal(sent.body.item.attachmentKind, "photo");
+  assert.equal(sent.body.item.attachmentBytes, undefined);
+  assert.deepEqual(StaffMessage.create.mock.calls[0].arguments[0].attachmentBytes, photo);
+});
+
 test("OPD events target active authorized staff and never contain clinical or patient payloads", async (t) => {
   const records = fixture(t), deliveries = [];
   const io = { to: (room) => ({ emit: (event, payload) => deliveries.push({ room, event, payload }) }) };
@@ -343,6 +376,13 @@ const socketClient = async (t, port, identity) => {
   await wait((frame) => frame.startsWith("40"));
   let nextAck = 0;
   return { frames, ws, wait, send: (event, payload) => ws.send(`42${JSON.stringify([event, payload])}`),
+    sendBinary: async (event, payload, bytes) => {
+      const ack = ++nextAck;
+      ws.send(`451-${ack}${JSON.stringify([event, { ...payload, bytes: { _placeholder: true, num: 0 } }])}`);
+      ws.send(bytes);
+      const frame = await wait((value) => value.startsWith(`43${ack}[`));
+      return JSON.parse(frame.slice(`43${ack}`.length))[0];
+    },
     call: async (event, payload) => { const ack = ++nextAck; ws.send(`42${ack}${JSON.stringify([event, payload])}`);
       const frame = await wait((value) => value.startsWith(`43${ack}[`)); return JSON.parse(frame.slice(`43${ack}`.length))[0]; } };
 };
@@ -401,6 +441,26 @@ test("a nonparticipant cannot inject signaling or end an unrelated call", async 
   stranger.send("appointment:end", { appointmentId: APPT });
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(owner.frames.some((frame) => /fixture-unauthorized|appointment:ended/.test(frame)), false);
+});
+
+test("call photos relay only between authorized active consultation participants", async t => {
+  fixture(t);
+  const server = createServer(), io = initSocket(server);
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  t.after(() => new Promise(resolve => io.close(resolve)));
+  const port = server.address().port;
+  const user = await socketClient(t, port, { _id: U, role: "user" });
+  const doctor = await socketClient(t, port, { _id: PLATFORMDOC, role: "doctor" });
+  const other = await socketClient(t, port, { _id: U2, role: "user" });
+  assert.equal((await user.call("joinAppointmentRoom", { appointmentId: APPT })).ok, true);
+  assert.equal((await doctor.call("joinAppointmentRoom", { appointmentId: APPT })).ok, true);
+  assert.equal((await other.call("joinAppointmentRoom", { appointmentId: APPT })).ok, false);
+  const data = { appointmentId: APPT, mime: "image/jpeg" };
+  const photo = Uint8Array.from([255, 216, 255, 219]);
+  assert.equal((await other.sendBinary("appointment:chat-attachment", data, photo)).ok, false);
+  assert.deepEqual(await user.sendBinary("appointment:chat-attachment", data, photo), { ok: true, attachmentKind: "photo" });
+  assert.match(await doctor.wait(frame => frame.startsWith("451-") && frame.includes("appointment:chat-attachment")), /"attachmentKind":"photo"/);
+  assert.equal(other.frames.some(frame => frame.includes("appointment:chat-attachment")), false);
 });
 
 test("legacy and versioned public caches are invalidated for slug and custom domain", async () => {

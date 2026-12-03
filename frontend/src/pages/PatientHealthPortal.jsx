@@ -10,6 +10,7 @@ import useFormTask from "../hooks/useFormTask";
 import { dateInZone as todayInTimezone, downloadText, visitTime } from "../utils/appointments";
 import { familyPayload, filterRecords, hospitalLocation, hospitalPath, personName, recordKey } from "../utils/patientCare";
 import { BACKEND_URL } from "../utils";
+import VisitCareGuide from "../components/patient/VisitCareGuide";
 export default function PatientHealthPortal() { return <PatientAccess><RecordsWorkspace /></PatientAccess>; }
 function RecordsWorkspace() {
   const { user, setUser } = useAuth(), owner = "user:" + user._id;
@@ -42,6 +43,7 @@ function RecordsWorkspace() {
   const remove = () => void task.run(signal => axios.delete(BACKEND_URL + "/api/patients/me/family/" + removing._id, { signal, withCredentials: true }), acceptFamily);
   if (denied) return <PatientPage title="Record access unavailable" description="Your private records are hidden because patient access could not be verified."><Card><EmptyState title="Sign in again to continue" action={<Button to="/login?returnTo=%2Fhealth-records">Patient sign in</Button>}>No previous account records are shown.</EmptyState></Card></PatientPage>;
   return <PatientPage title="Health Records" description="Your completed care, saved consultation notes and family profiles, together in one private place." actions={<><Button to="/my-appointments">My appointments</Button><Button variant="secondary" onClick={refresh} disabled={task.busy}><RefreshCw size={16} aria-hidden="true" />Refresh records</Button></>} aside={<><Users size={28} aria-hidden="true" /><h2>Care for you and your family</h2><p>Keep family profiles ready for booking. Your timeline shows recorded information from completed visits.</p><PrivateNote /></>}>
+    <VisitCareGuide key={owner} records={items} />
     {!adding && !removing && <Feedback feedback={task.feedback} />}{!task.online && <Banner>You are offline. Loaded records may be out of date; reconnect before changing family profiles.</Banner>}
     <div className="mp-patient-summary">{[["Completed records", timeline.data ? items.length : "—"], ["Hospitals visited", hospitals.data ? hospitals.data.items.length : "—"], ["Active family profiles", family.data || overlay ? members.length : "—"]].map(([label, value]) => <Card key={label}><span>{label}</span><strong>{value}</strong></Card>)}</div>
     <div className="mp-patient-layout"><Card aria-labelledby="record-timeline-title"><div className="mp-patient-section-heading"><div><h2 id="record-timeline-title">Your care timeline</h2><p>Open a record to see its saved details.</p></div><CalendarDays size={24} aria-hidden="true" /></div><ResourceNotice resource={timeline} label="records" />

@@ -2413,6 +2413,17 @@
   },
   "featureTracks": {
     "doctorReels": {
+      "careMediaCandidate": {
+        "date": "2026-12-04",
+        "status": "local_candidate_pending_reviewed_release",
+        "reference": "docs/CARE_MEDIA_RELEASE.md",
+        "scope": "Chat photos and voice notes, verified-doctor episodes, approved visit Care Guide, mobile chat layout",
+        "browserRegressionsPassed": 6,
+        "longAudioFixtureSeconds": 601,
+        "longVideoFixtureSeconds": 301,
+        "isolatedMongoRedisMediaFlowsPassed": 2,
+        "next": "Physical-device and EC2 media acceptance, then reviewed paired AWS release. Separately validate clinician-reviewed individualized draft workflow."
+      },
       "recommendationVerification": {
         "date": "2026-11-16",
         "alreadyImplementedAndDeployed": true,

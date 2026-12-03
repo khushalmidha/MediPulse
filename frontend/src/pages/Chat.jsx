@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import axios from 'axios'
 import Voice from '../components/Voice'
+import { ChatAttachment, ChatAttachmentComposer } from '../components/ChatAttachments'
 import { BACKEND_URL } from '../utils'
 import { getSocket } from '../socket'
 import { Link, useNavigate } from 'react-router-dom'
@@ -366,7 +367,7 @@ useEffect(() => {
 
   return (
     // Main container - adjusted to fit below navbar and above footer
-    <div className="flex h-[calc(100vh-7rem)] bg-gray-50 dark:bg-slate-900 shadow-md rounded-lg overflow-hidden border border-gray-200 dark:border-teal-900/40 m-4">
+    <div className="relative flex h-[calc(100dvh-5rem)] md:h-[calc(100dvh-7rem)] bg-gray-50 dark:bg-slate-900 shadow-md rounded-lg overflow-hidden border border-gray-200 dark:border-teal-900/40 m-1 sm:m-4">
       {/* Mobile overlay for sidebar */}
       {showSidebar && (
         <div
@@ -698,6 +699,10 @@ useEffect(() => {
                             <p className={`whitespace-pre-wrap text-sm break-words ${message.isRemoved ? 'italic text-gray-400 dark:text-slate-500' : ''}`}>
                               {message.content}
                             </p>
+                            {!message.isRemoved && message.attachmentKind && currComm && <ChatAttachment
+                              kind={message.attachmentKind}
+                              src={`${BACKEND_URL}/message/media/${currComm._id}/${message._id}`}
+                            />}
                           </div>
                           <span
                             className={`text-xs text-gray-500 opacity-0 group-hover:opacity-100 transition-opacity mx-2 flex-shrink-0`}
@@ -746,7 +751,7 @@ useEffect(() => {
                   setVoiceMessage("") // Clear voice message when typing
                 }}
                 disabled={loading}
-                className="flex-1 px-4 py-2 border border-gray-300 rounded-full focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-gray-100 shadow-inner text-sm"
+                className="min-w-0 flex-1 px-4 py-2 border border-gray-300 rounded-full focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-gray-100 shadow-inner text-base sm:text-sm"
               />
 
               <Voice setNewMessage={setVoiceMessage} />
@@ -760,6 +765,13 @@ useEffect(() => {
                 <Send className="w-4 h-4" />
               </button>
             </div>
+            {currComm && <div className="mt-2"><ChatAttachmentComposer
+              key={String(currComm._id)}
+              endpoint={`${BACKEND_URL}/message/media/${currComm._id}`}
+              disabled={loading}
+              onSent={({ msg }) => setMessages(items => items.some(item => item._id === msg._id)
+                ? items : [...items, { ...msg, isUser: String(msg.author) === String(user?._id) }])}
+            /></div>}
           </form>
         )}
       </div>

@@ -7,6 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { BACKEND_URL } from "../utils";
 import { formatDoctorName } from "../utils/appointments";
 import useConsultationMedia from "../hooks/useConsultationMedia";
+import { ChatAttachment, ChatAttachmentComposer } from "./ChatAttachments";
 import "./appointments/consultation.css";
 
 export default function AppointmentVideoCall(props) {
@@ -74,7 +75,24 @@ function ConsultationRoom({ appointmentId, role, doctorName, patientName, onCall
       <div className="mp-call-name">{remoteName}{media.remoteMedia?.muted && <MicOff size={16} aria-label="Participant microphone muted" />}</div>
       <div className="mp-call-self"><video ref={media.attachLocalVideo} autoPlay muted playsInline aria-label="Your camera preview" className={media.cameraOff ? "is-camera-off" : ""} />{media.cameraOff && <div className="mp-call-self-off"><VideoOff size={26} /></div>}<span>You{media.muted && <MicOff size={14} />}</span></div>
     </div>{panel && <aside className="mp-call-panel" aria-label={panel === "chat" ? "Call chat" : panel === "assistant" ? "Clinician assistant" : "Visit information"}><header><h4>{panel === "chat" ? "In-call messages" : panel === "assistant" ? "Clinician assistant" : "Visit information"}</h4><button type="button" aria-label="Close side panel" onClick={() => setPanel(null)}><X size={20} /></button></header>
-      {panel === "chat" && <><p className="mp-call-panel-note">Messages stay in this open call view. They are not saved as a medical record.</p><div className="mp-call-messages" role="log" aria-label="Call messages">{!media.messages.length && <p>No messages yet.</p>}{media.messages.map((message, index) => <article className={message.own ? "is-own" : ""} key={index}><strong>{message.own ? "You" : remoteName}</strong><p>{message.text}</p></article>)}</div><form onSubmit={send} className="mp-call-chat-form"><label htmlFor={`call-chat-${appointmentId}`}>Message</label><div><input id={`call-chat-${appointmentId}`} value={chat} onChange={event => setChat(event.target.value)} maxLength={1000} placeholder="Type a message..." disabled={!media.ready} /><button type="submit" aria-label="Send message" disabled={!chat.trim() || !media.ready}><Send size={18} /></button></div>{media.chatNotice && <p role="status">{media.chatNotice}</p>}</form></>}
+      {panel === "chat" && <>
+        <p className="mp-call-panel-note">Messages and attachments stay in this open call view.</p>
+        <div className="mp-call-messages" role="log" aria-label="Call messages">
+          {!media.messages.length && <p>No messages yet.</p>}
+          {media.messages.map((message, index) => <article className={message.own ? "is-own" : ""} key={index}>
+            <strong>{message.own ? "You" : remoteName}</strong>
+            {message.text && <p>{message.text}</p>}
+            <ChatAttachment kind={message.attachmentKind} blob={message.blob} />
+          </article>)}
+        </div>
+        <form onSubmit={send} className="mp-call-chat-form">
+          <label htmlFor={`call-chat-${appointmentId}`}>Message</label>
+          <div><input id={`call-chat-${appointmentId}`} value={chat} onChange={event => setChat(event.target.value)} maxLength={1000} placeholder="Type a message..." disabled={!media.ready} />
+            <button type="submit" aria-label="Send message" disabled={!chat.trim() || !media.ready}><Send size={18} /></button></div>
+          {media.chatNotice && <p role="status">{media.chatNotice}</p>}
+        </form>
+        <ChatAttachmentComposer onSend={media.sendAttachment} byteLimit={768 * 1024} disabled={media.status !== "connected"} />
+      </>}
       {panel === "info" && <div className="mp-call-panel-content"><p><strong>Care mode</strong><br />Online consultation</p><p><strong>Visit status</strong><br />{visit?.status || "Checking visit"}</p><p><strong>Participant</strong><br />{remoteName}</p><p>Leaving this call does not complete the consultation. The clinician completes the visit after reviewing care and notes.</p><p>Camera and microphone are used for the live call. Automatic speech capture is off.</p><button type="button" className="mp-call-reconnect" onClick={media.retry}>Reconnect call</button>{media.relayNotice && <p role="status">{media.relayNotice}</p>}</div>}
       {panel === "assistant" && doctor && <form onSubmit={ask} className="mp-call-panel-content mp-call-assistant"><p>Optional draft assistance. Review every response before clinical use. Your call continues if the assistant is unavailable.</p><label htmlFor={`call-prompt-${appointmentId}`}>Assistant prompt</label><textarea id={`call-prompt-${appointmentId}`} rows={5} maxLength={2000} value={prompt} onChange={event => setPrompt(event.target.value)} disabled={assistantBusy} /><button type="submit" disabled={assistantBusy || !prompt.trim()}>{assistantBusy ? "Preparing draft..." : "Ask Co-Pilot"}</button>{assistantError && <p role="alert">{assistantError}</p>}{suggestion && <section><strong>Draft — clinician review needed</strong><p>{suggestion}</p></section>}</form>}
     </aside>}</div>

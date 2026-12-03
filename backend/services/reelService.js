@@ -84,17 +84,22 @@ export async function serializeReels(rows, auth) {
   const byId = new Map(authors.map(d => [String(d._id), d]));
   return rows.map(r => {
     const author = byId.get(String(r.doctorId)), root = r.mediaJobId ? `/api/reels/media/${r._id}/${r.mediaJobId}` : null;
+    const mediaFormat = r.mediaFormat || 'reel';
     return { id: String(r._id), doctor: { id: String(r.doctorId), name: `Dr. ${[author?.firstName, author?.lastName].filter(Boolean).join(' ').replace(/^(?:Dr\.?\s*)+/i, '')}`, photo: author?.profilePhoto || '', specialty: author?.experience?.expertise || '' },
       title: r.title, caption: r.caption, topics: r.topics, language: r.language, duration: r.duration || 0,
       counts: r.counts, liked: reactions.some(x => String(x.reelId) === String(r._id) && x.kind === 'like'),
       saved: reactions.some(x => String(x.reelId) === String(r._id) && x.kind === 'save'), following: follows.some(x => String(x.doctorId) === String(r.doctorId)),
-      playbackUrl: root ? `${root}/master.m3u8` : null, thumbnailUrl: root ? `${root}/thumbnail.jpg` : null,
+      mediaFormat, playbackUrl: root ? `${root}/${mediaFormat === 'reel' ? 'master.m3u8' : 'episode.mp4'}` : null,
+      thumbnailUrl: root && mediaFormat === 'reel' ? `${root}/thumbnail.jpg` : null,
       status: r.status, mediaStatus: r.mediaStatus, version: r.version, thumbnailSeconds: r.thumbnailSeconds,
       processingError: r.processingError || null, moderationReason: r.moderationReason || null };
   });
 }
 export async function createReel(auth, body) {
   await verifiedDoctor(auth); const fields = metadata(body), key = commandKey(body.idempotencyKey);
+  const mediaFormat = body.mediaFormat ?? 'reel';
+  if (!['reel', 'audio-episode', 'video-episode'].includes(mediaFormat)) throw reelError(400, 'Invalid media format');
+  if (mediaFormat !== 'reel') fields.mediaFormat = mediaFormat;
   if (body.privacyConfirmed !== true || body.educationalOnly !== true) throw reelError(400, 'Confirm educational content and consent: no identifiable patient information');
   const thumbnailSeconds = Number(body.thumbnailSeconds ?? 0);
   if (!Number.isFinite(thumbnailSeconds) || thumbnailSeconds < 0 || thumbnailSeconds > 300) throw reelError(400, 'Invalid thumbnail time');
@@ -182,7 +187,7 @@ function readCursor(token) {
   try { return JSON.parse(Buffer.from(encoded, 'base64url')); } catch { throw reelError(400, 'Invalid feed cursor'); }
 }
 export async function feed(auth, query) {
-  const mode = query.mode || 'for-you'; if (!['for-you', 'following', 'explore'].includes(mode)) throw reelError(400, 'Invalid feed');
+  const mode = query.mode || 'for-you'; if (!['for-you', 'following', 'explore', 'episodes'].includes(mode)) throw reelError(400, 'Invalid feed');
   const q = text(query.q || '', 80, 'search'), topic = text(query.topic || '', 40, 'topic');
   const doctorId = query.doctorId ? reelId(query.doctorId) : null, requestedReel = query.reelId ? reelId(query.reelId) : null;
   const pref = await preferences(auth), identity = hash([actorKey(auth), mode, q, topic, String(doctorId || ''), String(requestedReel || ''), query.saved === 'true', pref.revision]);
@@ -196,6 +201,8 @@ export async function feed(auth, query) {
   } else {
     const follows = await ReelFollow.find({ actorKey: actorKey(auth) }).limit(500).lean(), followed = follows.map(x => String(x.doctorId));
     const base = { status: 'published', mediaStatus: 'ready', ...(topic ? { topics: topic } : {}), ...(doctorId ? { doctorId } : {}), ...(mode === 'following' ? { doctorId: { $in: followed } } : {}) };
+    if (mode === 'episodes') base.mediaFormat = { $in: ['audio-episode', 'video-episode'] };
+    else if (!requestedReel && query.saved !== 'true') base.mediaFormat = { $nin: ['audio-episode', 'video-episode'] };
     if (requestedReel) base._id = requestedReel;
     if (query.saved === 'true') { const saved = await ReelReaction.find({ actorKey: actorKey(auth), kind: 'save' }).limit(500).select('reelId').lean(); base._id = { $in: saved.map(x => x.reelId).filter(id => !requestedReel || String(id) === String(requestedReel)) }; }
     if (q) base.$or = ['title', 'caption'].map(field => ({ [field]: new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }));

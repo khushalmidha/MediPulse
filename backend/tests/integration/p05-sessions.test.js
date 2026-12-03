@@ -209,6 +209,29 @@ test("community REST denies nonmembers and supports doctor authors; membership c
   await http("/community/leave", { token: stranger, body: { id: String(community._id) } });
   assert.equal((await http(`/community/${community._id}`, { token: stranger })).status, 403);
 });
+test("community photos survive persistence and require current membership on every read", async () => {
+  const member = await sessionToken(patient, "user"), stranger = await sessionToken(outsider, "user");
+  const photo = Buffer.from([255, 216, 255, 219, 0, 1]);
+  const path = `/message/media/${community._id}`;
+  const upload = actor => fetch(origin + path, {
+    method: "POST", signal: AbortSignal.timeout(15000),
+    headers: { Authorization: `Bearer ${actor}`, "Content-Type": "image/jpeg" }, body: photo,
+  });
+  assert.equal((await upload(stranger)).status, 403);
+  const response = await upload(member);
+  assert.equal(response.status, 201);
+  const { msg } = await response.json();
+  assert.equal(msg.attachmentKind, "photo");
+  assert.equal(msg.attachmentBytes, undefined);
+  assert.equal((await Message.findById(msg._id)).attachmentBytes, undefined);
+  const download = actor => fetch(`${origin}${path}/${msg._id}`, { headers: { Authorization: `Bearer ${actor}` }, signal: AbortSignal.timeout(15000) });
+  assert.equal((await download(stranger)).status, 403);
+  const received = await download(member);
+  assert.equal(received.status, 200);
+  assert.deepEqual(Buffer.from(await received.arrayBuffer()), photo);
+  await Message.updateOne({ _id: msg._id }, { $set: { isRemoved: true } });
+  assert.equal((await download(member)).status, 404);
+});
 test("events enforce organizer permissions and membership-scoped reads", async () => {
   const member = await sessionToken(patient, "user"), author = await sessionToken(doctor, "doctor"), stranger = await sessionToken(outsider, "user");
   const body = { communityId: String(community._id), title: "Synthetic Event", bio: "Fixture", kind: "online", time: new Date(Date.now() + 3600000).toISOString(), reminders: [] };

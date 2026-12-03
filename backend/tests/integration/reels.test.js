@@ -70,6 +70,39 @@ before(async () => {
 });
 after(async () => { if (server) { server.close(); await once(server, 'close'); } if (mongoose.connection.db?.databaseName === uri.pathname.slice(1)) await mongoose.connection.dropDatabase(); await mongoose.disconnect(); await closeRedis(); if (root) await fs.rm(root, { recursive: true, force: true }); });
 
+test('verified doctor uploads and publishes an audio episode in the separate episode feed', async () => {
+  const old = process.env.REELS_PUBLISH_MODE;
+  process.env.REELS_PUBLISH_MODE = 'author';
+  const ffmpeg = process.env.REELS_FFMPEG_PATH || (await import('ffmpeg-static')).default;
+  const source = path.join(root, 'episode-fixture.m4a');
+  const generated = spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', '310', '-c:a', 'aac', source], { timeout: 30000 });
+  assert.equal(generated.status, 0, generated.stderr?.toString());
+  const episode = await create('author', { mediaFormat: 'audio-episode' });
+  try {
+    const upload = await request(`/${episode.id}/upload`, {
+      role: 'author', method: 'PUT', body: await fs.readFile(source),
+      headers: { 'Content-Type': 'audio/mp4', 'Idempotency-Key': crypto.randomUUID() },
+    });
+    assert.equal(upload.status, 200);
+    assert.equal((await runOutboxBatch(job => processReelJob(job, fixtureAdapters), { limit: 1 })).delivered, 1);
+    const current = (await request('/mine', { role: 'author' })).data.items.find(item => item.id === episode.id);
+    assert.equal(current.mediaStatus, 'ready');
+    const published = await request(`/${episode.id}/publish`, { role: 'author', method: 'POST', body: { version: current.version, authorReviewed: true } });
+    assert.equal(published.status, 200);
+    assert.ok(!(await request('/feed')).data.items.some(item => item.id === episode.id));
+    const feed = await request('/feed?mode=episodes');
+    assert.equal(feed.data.items[0].id, episode.id);
+    const url = feed.data.items[0].playbackUrl;
+    const open = await request(url.replace('/api/reels', ''), { headers: { Range: 'bytes=0-15' } });
+    assert.equal(open.status, 206);
+    assert.equal((await request(url.replace('/api/reels', ''), { token: 'invalid-token' })).status, 401);
+  } finally {
+    if (old === undefined) delete process.env.REELS_PUBLISH_MODE; else process.env.REELS_PUBLISH_MODE = old;
+    await Reel.deleteOne({ _id: episode.id });
+    await OutboxJob.deleteMany({ 'payload.reelId': episode.id });
+  }
+});
+
 test('real reels router, upload, review, engagement and personalization boundaries', async t => {
   let reel;
   await t.test('cookie CSRF, verified identity and required attestation are enforced', async () => {

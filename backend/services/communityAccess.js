@@ -16,7 +16,7 @@ export async function requireCommunityAccess(id, actor, session) {
   if (!canAccessCommunity(community, actor)) throw Object.assign(new Error("Community membership is required"), { status: 403 });
   return community;
 }
-export async function createCommunityMessage(id, content, actor) {
+export async function createCommunityMessage(id, content, actor, attachment = {}) {
   if (typeof content !== "string" || !content.trim() || content.length > 4000)
     throw Object.assign(new Error("Message must contain 1 to 4000 characters"), { status: 400 });
   const session = await mongoose.startSession();
@@ -26,10 +26,13 @@ export async function createCommunityMessage(id, content, actor) {
       const community = await requireCommunityAccess(id, actor, session);
       // A write on the membership document serializes leave and send transactions.
       await Community.updateOne({ _id: community._id }, { $inc: { activityRevision: 1 } }, { session });
-      [message] = await Message.create([{ community: community._id, author: actor.id, author_name: actor.name || "MediPulse member", content: content.trim() }], { session });
+      [message] = await Message.create([{ community: community._id, author: actor.id, author_name: actor.name || "MediPulse member", content: content.trim(), ...attachment }], { session });
     });
   } finally { await session.endSession(); }
-  return message;
+  const result = message.toObject();
+  delete result.attachmentBytes;
+  delete result.attachmentMime;
+  return result;
 }
 export async function broadcastCommunity(io, id, event, payload, except) {
   if (!io) return;

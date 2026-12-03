@@ -265,6 +265,7 @@
 
 .mp-staff-compose-input {
   flex: 1;
+  min-width: 0;
   min-height: 44px;
   max-height: 120px;
   padding: 10px 14px;
@@ -285,10 +286,23 @@
 
 @media (max-width: 900px) {
   .mp-staff-comm-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .mp-staff-chat-window {
-    height: 520px;
+    min-width: 0;
+    min-height: 0;
+    height: clamp(390px, 75dvh, 600px);
+  }
+}
+
+@media (max-width: 600px) {
+  .mp-staff-compose-form {
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .mp-staff-compose-input {
+    font-size: 1rem;
   }
 }
