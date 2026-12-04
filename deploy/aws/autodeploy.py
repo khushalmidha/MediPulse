@@ -101,7 +101,10 @@ def deploy(state,source,work,frontend_changed,backend_changed):
         command('docker','build','--memory','1024m','--memory-swap','1024m','--cpu-period','100000','--cpu-quota','80000','--label','org.opencontainers.image.revision='+source,'-t',tag,str(work/'backend'),timeout=1200,log=log,env=environment)
         image=command('docker','image','inspect',tag,'--format','{{.Id}}')
         # Synthetic units only: no backend.env, provider keys or production database.
-        command('docker','run','--rm','--pull=never','--network','none','--memory','1024m','--memory-swap','1024m','--cpus','.8','--mount','type=bind,source='+str(work/'backend/tests')+',target=/app/tests,readonly','--entrypoint','/bin/sh',image,'-c','node --import ./tests/bootstrap.js --test tests/*.test.js',timeout=600,log=log)
+        command('docker','run','--rm','--pull=never','--network','none','--memory','1024m','--memory-swap','1024m','--cpus','.8',
+                '--mount','type=bind,source='+str(work/'backend/tests')+',target=/app/tests,readonly',
+                '--mount','type=bind,source='+str(work/'frontend')+',target=/frontend,readonly',
+                '--entrypoint','/bin/sh',image,'-c','node --import ./tests/bootstrap.js --test --test-concurrency=1 tests/*.test.js',timeout=900,log=log)
         # Real offline media/model regression, still with no production environment.
         command('docker','run','--rm','--pull=never','--network','none','--memory','1024m','--memory-swap','1024m','--cpus','.8','-e','NODE_ENV=test','-e','MAIL_DELIVERY=disabled','-e','REELS_REAL_MEDIA_TESTS=true','-e','REELS_EMBEDDING_ALLOW_DOWNLOAD=false','-e','REELS_EMBEDDING_CACHE_DIR=/models','--mount','type=bind,source=/srv/medipulse/models,target=/models,readonly','--mount','type=bind,source='+str(work/'backend/tests')+',target=/app/tests,readonly','--entrypoint','node',image,'--test','tests/reel-real-media.test.js',timeout=420,log=log)
     if frontend_changed:
@@ -163,17 +166,23 @@ def prune_work(state):
     for path in directories[3:]:
         if path.name not in protected and path.resolve().parent==root.resolve():shutil.rmtree(path)
 
-def run():
+def run(reviewed_source=None, reviewed_models=()):
     state=json.loads(STATE.read_text())
     source=command('git','ls-remote',REPOSITORY,'refs/heads/main').split()[0]
     assert SHA.fullmatch(source)
-    if source in [state.get('observed_source'),state.get('failed_source')]:return
+    if reviewed_source:
+        assert SHA.fullmatch(reviewed_source) and source==reviewed_source, 'Main changed since release review'
+    if source==state.get('observed_source') or (source==state.get('failed_source') and not reviewed_source):return
     try:
         work=checkout(source)
         front=changed(work,state['frontend_source'],source,'frontend')
         back=changed(work,state['backend_source'],source,'backend')
         blocked=migration_changes(back)
-        assert not blocked,'Schema/Dockerfile changes need a reviewed manual release: '+','.join(blocked)
+        if reviewed_source:
+            assert all(re.fullmatch(r'backend/model/[A-Za-z0-9_-]+\.js',model) for model in reviewed_models)
+            assert set(blocked)==set(reviewed_models), 'Reviewed model paths do not match the actual release'
+        else:
+            assert not blocked,'Schema/Dockerfile changes need a reviewed manual release: '+','.join(blocked)
         if front or back:deploy(state,source,work,bool(front),bool(back))
         else:state.update(observed_source=source,status='no-runtime-changes');save(state)
         prune_work(state)
@@ -191,11 +200,16 @@ def initialize(source):
 
 def main():
     import fcntl
-    parser=argparse.ArgumentParser();parser.add_argument('--initialize');args=parser.parse_args()
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--initialize')
+    parser.add_argument('--reviewed-source')
+    parser.add_argument('--reviewed-model',action='append',default=[])
+    args=parser.parse_args()
+    if args.reviewed_model and not args.reviewed_source:parser.error('Reviewed model paths require a pinned source')
     if args.initialize:initialize(args.initialize);return
     with (STATE.parent/'deploy.lock').open('w') as lock:
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:fcntl.flock(lock,fcntl.LOCK_EX if args.reviewed_source else fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return
-        run()
+        run(args.reviewed_source,args.reviewed_model)
 
 if __name__=='__main__':main()

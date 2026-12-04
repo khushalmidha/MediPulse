@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import OpdToken from "../model/opdToken.js";
 import Appointment from "../model/appointment.js";
 import { getHealthTimeline } from "../controller/patientPortal.js";
+import { notesHash } from "../services/clinicalWrites.js";
 
 const query = rows => { const chain = { sort: () => chain, populate: () => chain, lean: async () => rows }; return chain; };
 test("patient timeline counts a linked in-person encounter once and retains owned family identity", async t => {
@@ -33,4 +34,18 @@ test("a hospital record preserves saved clinician notes without a linked appoint
   let body; const res = { status: () => res, json: value => { body = value; } };
   await getHealthTimeline({ auth: { role: "user", id: "owner" } }, res);
   assert.equal(body.items[0].doctorNotes, "Synthetic recorded clinician notes");
+});
+
+test("care plans are included only after approval of the current source notes", async t => {
+  const approved = { version: 2, approvedBy: "doctor", approvedAt: new Date(), sourceNotesHash: notesHash("current"), clinicianApproved: true, isDraft: false, plan: "Synthetic approved follow-up" };
+  t.mock.method(OpdToken, "find", () => query([{ _id: "changed", status: "completed", consultationNotes: "new", soapNote: approved }]));
+  t.mock.method(Appointment, "find", () => query([
+    { _id: "approved", status: "completed", doctorNotes: "current", soapNote: approved },
+    { _id: "draft", status: "completed", doctorNotes: "current", soapNote: { ...approved, isDraft: true } },
+  ]));
+  let body;
+  const res = { status: () => res, json: value => { body = value; } };
+  await getHealthTimeline({ auth: { role: "user", id: "owner" } }, res);
+  assert.equal(body.items.find(item => item.id === "approved").clinicalSummary.plan, approved.plan);
+  for (const id of ["draft", "changed"]) assert.equal(body.items.find(item => item.id === id).clinicalSummary, null);
 });

@@ -7,6 +7,16 @@ import Prescription from "../model/prescription.js";
 import EncounterJourney from "../model/encounterJourney.js";
 import { patientClinicalView } from "../services/clinicalOrderAccess.js";
 import { familyViews, addPatientFamily, archivePatientFamily } from "../services/familyProfiles.js";
+import { notesHash } from "../services/clinicalWrites.js";
+
+function approvedClinicalSummary(note, sourceNotes) {
+  if (!note?.clinicianApproved || note.isDraft !== false || !note.approvedAt || !note.approvedBy
+    || !Number.isSafeInteger(note.version) || note.version < 1 || note.sourceNotesHash !== notesHash(sourceNotes)) return null;
+  return {
+    subjective: note.subjective, objective: note.objective, assessment: note.assessment,
+    plan: note.plan, version: note.version, approvedAt: note.approvedAt,
+  };
+}
 
 const mapOpdToken = (token) => ({
   id: token._id,
@@ -24,14 +34,7 @@ const mapOpdToken = (token) => ({
   doctorNotes: token.consultationNotes || "",
   vitals: token.vitals,
   patientBrief: token.aiTriage?.patientBrief || null,
-  clinicalSummary: token.soapNote?.approvedAt ? {
-    subjective: token.soapNote.subjective,
-    objective: token.soapNote.objective,
-    assessment: token.soapNote.assessment,
-    plan: token.soapNote.plan,
-    version: token.soapNote.version,
-    approvedAt: token.soapNote.approvedAt,
-  } : null,
+  clinicalSummary: approvedClinicalSummary(token.soapNote, token.consultationNotes),
 });
 
 const mapAppointment = (appointment) => ({
@@ -46,6 +49,7 @@ const mapAppointment = (appointment) => ({
   doctor: appointment.doctor,
   doctorNotes: appointment.doctorNotes,
   receiptText: appointment.receiptText,
+  clinicalSummary: approvedClinicalSummary(appointment.soapNote, appointment.doctorNotes),
   patientBrief: appointment.patientBrief || null,
 });
 

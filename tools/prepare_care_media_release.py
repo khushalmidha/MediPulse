@@ -1,0 +1,53 @@
+"""Render the reviewed paired release command without changing the host."""
+import base64
+import gzip
+import hashlib
+import re
+import shlex
+import subprocess
+
+from aws_native_pilot import PRIVATE, REPO
+
+REPOSITORY = "https://github.com/khushalmidha/MediPulse.git"
+INSTANCE = "i-0e99a3d554dfd8921"
+UPDATER = "/usr/local/lib/medipulse-autodeploy/autodeploy.py"
+MODELS = ("backend/model/message.js", "backend/model/reel.js", "backend/model/staffMessage.js")
+
+
+def render(source, updater):
+    if not re.fullmatch(r"[a-f0-9]{40}", source):
+        raise ValueError("Expected an immutable Git commit")
+    payload = shlex.quote(base64.b64encode(gzip.compress(updater, mtime=0)).decode())
+    checksum = shlex.quote(f"{hashlib.sha256(updater).hexdigest()}  {UPDATER}.next")
+    model_arguments = " ".join(f"--reviewed-model {path}" for path in MODELS)
+    return f"""set -euo pipefail
+token=$(curl -fsS --max-time 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
+test "$(curl -fsS --max-time 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)" = {INSTANCE}
+unset token
+test -f /srv/medipulse/.ec2-root-storage-approved
+test -s /var/lib/medipulse-autodeploy/state.json
+test -s {UPDATER}
+test "$(git ls-remote {REPOSITORY} refs/heads/main | cut -f1)" = {source}
+systemctl is-enabled --quiet medipulse-autodeploy.timer
+umask 077
+printf %s {payload} | base64 -d | gzip -d >{UPDATER}.next
+printf '%s\\n' {checksum} | sha256sum -c -
+/usr/bin/python3 -m py_compile {UPDATER}.next
+mv {UPDATER}.next {UPDATER}
+systemd-run --unit=medipulse-care-media-release --collect --property=Type=exec --property=RuntimeMaxSec=5400 --property=UMask=0077 --property=Nice=10 /usr/bin/python3 {UPDATER} --reviewed-source {source} {model_arguments}
+echo CARE_MEDIA_RELEASE_BUILD_QUEUED
+"""
+
+
+def main():
+    source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+    updater = subprocess.check_output(["git", "show", f"{source}:deploy/aws/autodeploy.py"], cwd=REPO)
+    script = render(source, updater)
+    command = "/bin/bash -c " + shlex.quote(script) + "\n"
+    path = PRIVATE / "release-care-media-owner-command.txt"
+    path.write_bytes(command.encode())
+    print(f"{source} {path} ({len(command)} characters)")
+
+
+if __name__ == "__main__":
+    main()

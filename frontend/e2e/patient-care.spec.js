@@ -16,6 +16,25 @@ test.beforeEach(async ({ page, request }) => {
 });
 test.afterEach(async ({ page }) => { expect(pageErrors.get(page)).toEqual([]); });
 
+test("Medi shows an approved self-visit plan only after the patient selects it", async ({ page }) => {
+  const record = { type: "appointment", status: "completed", date: "2026-10-22T10:00:00Z" };
+  await page.route(browserApi + "/api/patients/me/health-timeline", route => route.fulfill({ json: { items: [
+    { ...record, id: "self", title: "Synthetic self visit", clinicalSummary: { approvedAt: record.date, plan: "Synthetic reviewed care plan" } },
+    { ...record, id: "draft", title: "Synthetic draft visit", clinicalSummary: { plan: "Unapproved draft" } },
+    { ...record, id: "family", title: "Synthetic family visit", familyMemberId: "family", clinicalSummary: { approvedAt: record.date, plan: "Family plan" } },
+  ] } }));
+  await open(page, "/health-records");
+  const guide = page.getByRole("heading", { name: "Medi, your Care Guide" }).locator("..");
+  await expect(guide.getByText("Synthetic reviewed care plan")).toHaveCount(0);
+  const picker = guide.getByLabel("Choose a visit");
+  await expect(picker.locator("option")).toHaveCount(2);
+  await picker.selectOption("self");
+  await expect(guide.getByText("Synthetic reviewed care plan")).toBeVisible();
+  await expect(guide.getByRole("link", { name: "Chair exercise photos (NHS)" })).toBeVisible();
+  await picker.selectOption("");
+  await expect(guide.getByText("Synthetic reviewed care plan")).toHaveCount(0);
+});
+
 test("initial outages are recoverable and successful empty records are distinct", async ({ page, request }) => {
   await patch(request, { failHospitalSearch: true }); await open(page, "/hospitals"); await expect(button(page, "Retry hospitals")).toBeVisible(); await expect(heading(page, "No hospitals match this search")).toHaveCount(0);
   await patch(request, { failHospitalSearch: false }); await button(page, "Retry hospitals").click(); await expect(heading(page, "Fixture Hospital")).toBeVisible();

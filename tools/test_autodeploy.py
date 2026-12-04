@@ -13,6 +13,28 @@ spec=importlib.util.spec_from_file_location('autodeploy',path)
 auto=importlib.util.module_from_spec(spec);spec.loader.exec_module(auto)
 
 class AutoDeploy(unittest.TestCase):
+    def test_reviewed_release_requires_exact_main_and_exact_model_paths(self):
+        from prepare_care_media_release import MODELS
+        source = 'a' * 40
+        state = {'frontend_source':'1'*40, 'backend_source':'1'*40}
+        with patch.object(auto,'STATE') as journal, patch.object(auto,'command',return_value=source+' refs/heads/main'), patch.object(auto,'checkout'), patch.object(auto,'changed',side_effect=[[],list(MODELS)]), patch.object(auto,'save'), patch.object(auto,'deploy') as deploy:
+            journal.read_text.return_value = json.dumps(state)
+            with self.assertRaisesRegex(AssertionError, 'Main changed'):
+                auto.run('2'*40, MODELS)
+            with self.assertRaisesRegex(AssertionError, 'model paths'):
+                auto.run(source, MODELS[:-1])
+            deploy.assert_not_called()
+
+    def test_reviewed_release_command_uses_valid_bash_and_preserves_timer(self):
+        from prepare_care_media_release import render, INSTANCE
+        script = render('a'*40, path.read_bytes())
+        self.assertIn(INSTANCE, script)
+        self.assertIn('refs/heads/main', script)
+        self.assertIn('systemctl is-enabled', script)
+        self.assertNotIn('systemctl stop', script)
+        with tempfile.TemporaryDirectory() as temporary:
+            file=Path(temporary)/'release.sh';file.write_bytes(script.encode())
+            subprocess.run(['C:/Program Files/Git/bin/bash.exe','-n',str(file)],check=True,capture_output=True)
     def test_pinned_installer_checks_exact_instance_and_fits_ssm(self):
         import install_autodeploy as install
         source=subprocess.check_output(['git','rev-parse','HEAD'],cwd=path.parents[2],text=True).strip()

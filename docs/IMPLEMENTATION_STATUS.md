@@ -1,5 +1,7 @@
 # Implementation status - final scope reconciliation, 23 October 2026
 
+The paired care/chat/episodes release includes the one-time AWS updater command and a version check for approved online and OPD care plans. Local speech reads the selected plan only on devices with a local voice. The current production revision still predates this candidate. The existing AWS Console Run Command is needed to apply the paired release because the local deployer session expired and its production SendCommand grant previously expired.
+
 ## Care and communication release candidate - 4 December 2026
 
 Local candidate implements photo and voice-note attachments for community, staff and active call chats, a verified-doctor Episodes option, a patient Care Guide with clinician-approved visit plans, and mobile chat layout fixes. Antigravity CLI Gemini 4 Hydrogen High supplied a bounded staff CSS review from an isolated source copy. Astra Medium reviewed the clinical workflow. Personalized symptom-based guidance, generated diet and activity drafts, and home remedies remain a separate qualified-review workflow. See CARE_MEDIA_RELEASE.md for the verified scope and the remaining checks.
