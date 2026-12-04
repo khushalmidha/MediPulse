@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { careGuideSchema } from "../services/careGuide.js";
 
 const objectId = mongoose.Schema.Types.ObjectId;
 
@@ -61,6 +62,7 @@ const opdTokenSchema = new mongoose.Schema(
       objective: String,
       assessment: String,
       plan: String,
+      careGuide: { type: careGuideSchema, select: false },
       generatedAt: Date,
       generatedBy: String,
       isDraft: { type: Boolean, default: true },
@@ -70,7 +72,7 @@ const opdTokenSchema = new mongoose.Schema(
       approvedAt: Date,
       disclaimer: String,
     },
-    clinicalHistory: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    clinicalHistory: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
     estimatedWaitMinutes: Number,
     priority: { type: Number, default: 0 },
     priorityReason: { type: String, default: "" },

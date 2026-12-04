@@ -233,6 +233,45 @@ test("SOAP draft requires explicit version review and a later note edit invalida
 });
 
 
+test("Care Guide requires a fresh review of the exact edited plan", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.getByText("SOAP draft and clinician review", { exact: true }).click();
+  await button(page, "Generate SOAP draft").click();
+  await button(page, "Add patient Care Guide").click();
+  await expect(page.getByRole("textbox", { name: "Understanding your symptoms" })).toBeFocused();
+  await button(page, "Use SOAP assessment as a starting point").click();
+  await page.getByRole("textbox", { name: "Food and nutrition" }).fill("Synthetic individualized nutrition plan");
+  await page.getByLabel("Exercise illustration").selectOption("chair-squat");
+  const approve = button(page, "Approve SOAP and patient Care Guide");
+  const attestation = page.getByRole("checkbox", { name: /exact patient Care Guide/ });
+  await attestation.check();
+  await expect(approve).toBeDisabled();
+  await page.getByRole("textbox", { name: "Movement and exercise" }).fill("Synthetic individualized exercise plan");
+  await expect(attestation).not.toBeChecked();
+  await expect(approve).toBeDisabled();
+  await expect(button(page, "Complete consultation")).toBeDisabled();
+  await attestation.check();
+  await approve.click();
+  await expect(page.getByText("Clinician reviewed · Version 6", { exact: true })).toBeVisible();
+  await expect(button(page, "Complete consultation")).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const saved = await state(request);
+  expect(saved.clinicalRequests.at(-1).body).toMatchObject({
+    noteVersion: 5, revision: 5, careGuideReviewed: true,
+    careGuide: {
+      symptoms: "Synthetic draft assessment",
+      nutrition: "Synthetic individualized nutrition plan",
+      movement: "Synthetic individualized exercise plan",
+      illustration: "chair-squat",
+    },
+  });
+  await button(page, "Edit patient Care Guide").click();
+  await expect(page.getByRole("textbox", { name: "Food and nutrition" })).toHaveValue("Synthetic individualized nutrition plan");
+  await button(page, "Cancel Care Guide edit").click();
+  await expect(button(page, "Edit patient Care Guide")).toBeFocused();
+});
+
 test("a delayed earlier save snapshot cannot replace the latest committed doctor notes", async ({ page, request }) => {
   let stale, original;
   // Return the pre-refresh queue between writes, then deliver its saved response

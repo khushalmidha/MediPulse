@@ -98,7 +98,7 @@ const loadDoctorAppointment = async (appointmentId, doctorId, { activeOnly = fal
     return { status: 400, message: "Invalid appointment id" };
   }
 
-  const appointment = await Appointment.findById(appointmentId);
+  const appointment = await Appointment.findById(appointmentId).select("+soapNote.careGuide");
   if (!appointment) return { status: 404, message: "Appointment not found" };
   if (appointment.doctor.toString() !== doctorId.toString()) {
     return { status: 403, message: "You cannot access this appointment" };

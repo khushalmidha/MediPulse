@@ -34,7 +34,11 @@ export async function handleClinical({ req, state, reply, hospitalId, staff }) {
     }
     if (path.endsWith("/soap-note/approve")) {
       if(body.revision!==visit.revision || body.noteVersion!==state.clinicalSoap?.version || state.clinicalSoapSource!==state.clinicalNotes){reply({message:"Synthetic SOAP changed"},409);return true;}
-      state.clinicalRevision=visit.revision+1;state.clinicalSoap={...state.clinicalSoap,clinicianApproved:true,isDraft:false};reply({revision:state.clinicalRevision,soapNote:state.clinicalSoap});return true;
+      if (body.careGuide && body.careGuideReviewed !== true) { reply({ message: "Synthetic care guide review missing" }, 400); return true; }
+      state.clinicalRevision=visit.revision+1;
+      state.clinicalSoap={...state.clinicalSoap,clinicianApproved:true,isDraft:false,
+        ...(body.careGuide && { careGuide: body.careGuide, version: body.noteVersion + 1 })};
+      reply({revision:state.clinicalRevision,soapNote:state.clinicalSoap});return true;
     }
     if (path.endsWith("/notes")) { if(body.revision!==visit.revision){reply({message:"Synthetic stale visit revision"},409);return true;} state.clinicalRevision=visit.revision+1; state.clinicalNotes = body.doctorNotes; if(state.clinicalSoap)state.clinicalSoap={...state.clinicalSoap,clinicianApproved:false,isDraft:true}; reply({ doctorNotes: body.doctorNotes, revision: state.clinicalRevision, message: "Doctor notes saved" }); return true; }
     if (path.endsWith("/receipt")) { if(body.revision!==visit.revision){reply({message:"Synthetic stale visit revision"},409);return true;} state.clinicalRevision=visit.revision+1; state.clinicalNotes = body.doctorNotes; state.clinicalReceipt = "Synthetic clinician-review draft"; reply({ doctorNotes: body.doctorNotes, receiptText: state.clinicalReceipt, revision: state.clinicalRevision }); return true; }

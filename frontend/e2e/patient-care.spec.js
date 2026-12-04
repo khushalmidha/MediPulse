@@ -17,9 +17,14 @@ test.beforeEach(async ({ page, request }) => {
 test.afterEach(async ({ page }) => { expect(pageErrors.get(page)).toEqual([]); });
 
 test("Medi shows an approved self-visit plan only after the patient selects it", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
   const record = { type: "appointment", status: "completed", date: "2026-10-22T10:00:00Z" };
   await page.route(browserApi + "/api/patients/me/health-timeline", route => route.fulfill({ json: { items: [
-    { ...record, id: "self", title: "Synthetic self visit", clinicalSummary: { approvedAt: record.date, plan: "Synthetic reviewed care plan" } },
+    { ...record, id: "self", title: "Synthetic self visit", clinicalSummary: { approvedAt: record.date, plan: "Synthetic reviewed care plan", careGuide: {
+      nutrition: "Synthetic reviewed meal guidance\n" + "x".repeat(240),
+      movement: "Synthetic reviewed exercise guidance",
+      illustration: "chair-squat",
+    } } },
     { ...record, id: "draft", title: "Synthetic draft visit", clinicalSummary: { plan: "Unapproved draft" } },
     { ...record, id: "family", title: "Synthetic family visit", familyMemberId: "family", clinicalSummary: { approvedAt: record.date, plan: "Family plan" } },
   ] } }));
@@ -30,6 +35,10 @@ test("Medi shows an approved self-visit plan only after the patient selects it",
   await expect(picker.locator("option")).toHaveCount(2);
   await picker.selectOption("self");
   await expect(guide.getByText("Synthetic reviewed care plan")).toBeVisible();
+  await expect(guide.getByText(/Synthetic reviewed meal guidance/)).toBeVisible();
+  await expect(guide.getByRole("img", { name: /bending at the hips and knees/ })).toBeVisible();
+  await expect.poll(() => guide.getByRole("img", { name: /bending at the hips and knees/ }).evaluate(img => img.naturalWidth)).toBe(1024);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(guide.getByRole("link", { name: "Chair exercise photos (NHS)" })).toBeVisible();
   await picker.selectOption("");
   await expect(guide.getByText("Synthetic reviewed care plan")).toHaveCount(0);

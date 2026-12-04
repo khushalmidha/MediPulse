@@ -102,7 +102,9 @@ const getDoctorQueue = async (req, res) => {
   // Query authoritative rows: a cache failure or missed event must not change the queue.
   const snapshotRevision = await readQueueRevision(context.queueKey);
   const pause = await getQueuePauseState(context.queueKey);
-  const rows = await OpdToken.find({ queueKey: context.queueKey }).sort({ tokenNumber: 1 }).populate("departmentId", "name").lean();
+  const visitQuery = OpdToken.find({ queueKey: context.queueKey }).sort({ tokenNumber: 1 }).populate("departmentId", "name").lean();
+  if (req.staff.role === "DOCTOR") visitQuery.select("+soapNote.careGuide");
+  const rows = await visitQuery;
   const departments = await Department.find({ hospitalId, _id: { $in: doctor.departmentIds } }).select("_id").lean();
   const tokens = rows.filter((token) => canAccessVisit(req.staff, token) && departments.some((d) => idOf(d) === idOf(token.departmentId)))
     .map((token) => visitForStaff(token, req.staff));
@@ -170,6 +172,7 @@ const getMyActiveToken = async (req, res) => {
 };
 
 import { clinicalRevision, clinicalNotes, notesHash, checkTokenClinicalEdit, commitTokenClinicalEdit, invalidateSoap, soapApprovalFields } from "../services/clinicalWrites.js";
+import { reviewedCareGuideFields } from "../services/careGuide.js";
 import { generateSoapNote } from "../services/copilotTools.js";
 import { withBoundedTimeout } from "../services/aiReliabilityService.js";
 
@@ -287,6 +290,7 @@ const approveTokenSoap = async (req, res) => {
     revision,
     actorId: req.staff.id,
     reason: "soap-review",
+    includeCareGuide: true,
     condition: {
       "soapNote.version": noteVersion,
       "soapNote.sourceNotesHash": currentNotesHash,
@@ -297,6 +301,7 @@ const approveTokenSoap = async (req, res) => {
       "soapNote.approvedBy": req.staff.id,
       "soapNote.approvedByName": req.staff.name || "Attending Physician",
       "soapNote.approvedAt": new Date(),
+      ...reviewedCareGuideFields(req.body, noteVersion),
     },
   });
   await notify("opd:soap-approved", changed);

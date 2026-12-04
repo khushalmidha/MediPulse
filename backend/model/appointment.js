@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { careGuideSchema } from "../services/careGuide.js";
 
 const appointmentSchema = new mongoose.Schema(
   {
@@ -54,7 +55,7 @@ const appointmentSchema = new mongoose.Schema(
       type: String,
       enum: ["doctor-ended", "auto-timeout", "refunded", "cancelled"],
     },
-    clinicalHistory: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    clinicalHistory: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
     doctorNotes: {
       type: String,
       default: "",
@@ -122,6 +123,7 @@ const appointmentSchema = new mongoose.Schema(
       objective: String,
       assessment: String,
       plan: String,
+      careGuide: { type: careGuideSchema, select: false },
       generatedAt: Date,
       generatedBy: String,
       isDraft: { type: Boolean, default: true },

@@ -14,7 +14,7 @@ function approvedClinicalSummary(note, sourceNotes) {
     || !Number.isSafeInteger(note.version) || note.version < 1 || note.sourceNotesHash !== notesHash(sourceNotes)) return null;
   return {
     subjective: note.subjective, objective: note.objective, assessment: note.assessment,
-    plan: note.plan, version: note.version, approvedAt: note.approvedAt,
+    plan: note.plan, careGuide: note.careGuide || undefined, version: note.version, approvedAt: note.approvedAt,
   };
 }
 
@@ -59,12 +59,14 @@ export const getHealthTimeline = async (req, res) => {
 
     const [tokens, appointments] = await Promise.all([
       OpdToken.find({ patientId: req.auth.id, status: "completed" })
+        .select("+soapNote.careGuide")
         .sort({ consultationEndedAt: -1, date: -1 })
         .populate("hospitalId", "name slug address.city address.state")
         .populate("departmentId", "name")
         .populate("doctorId", "name doctorProfile.specialization")
         .lean(),
       Appointment.find({ user: req.auth.id, status: "completed" })
+        .select("+soapNote.careGuide")
         .sort({ endedAt: -1, createdAt: -1 })
         .populate("doctor", "firstName lastName expertise experience.expertise")
         .lean(),

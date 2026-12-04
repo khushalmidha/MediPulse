@@ -226,7 +226,7 @@ test("hospital token notes require assigned doctor, valid revision and update cl
   assert.equal(validRes.body.revision, 1);
   assert.equal(validRes.body.consultationNotes, "Updated consultation note");
 
-  const saved = await OpdToken.findById(token._id);
+  const saved = await OpdToken.findById(token._id).select("+clinicalHistory");
   assert.equal(saved.revision, 1);
   assert.equal(saved.consultationNotes, "Updated consultation note");
   assert.equal(saved.clinicalHistory.length, 1);
@@ -244,7 +244,7 @@ test("parallel hospital note saves yield one winner and preserve revision serial
   const statuses = [resA.status, resB.status].sort();
   assert.deepEqual(statuses, [200, 409]);
 
-  const updated = await OpdToken.findById(token._id);
+  const updated = await OpdToken.findById(token._id).select("+clinicalHistory");
   assert.equal(updated.revision, 1);
   assert.equal(updated.clinicalHistory.length, 1);
 });
@@ -269,12 +269,17 @@ test("hospital SOAP draft generation, versioning, note invalidation and version-
   const staleApproveRes = await http(`/api/opd/tokens/${token._id}/soap-note/approve`, "doctor", { revision: 0, noteVersion: 1 });
   assert.equal(staleApproveRes.status, 409);
 
-  // Valid approval succeeds
-  const approvedRes = await http(`/api/opd/tokens/${token._id}/soap-note/approve`, "doctor", { revision: 1, noteVersion: 1 });
+  const careGuide = { selfCare: "Synthetic approved home-care instructions" };
+  const approvedRes = await http(`/api/opd/tokens/${token._id}/soap-note/approve`, "doctor", {
+    revision: 1, noteVersion: 1, careGuide, careGuideReviewed: true,
+  });
   assert.equal(approvedRes.status, 200);
   assert.equal(approvedRes.body.revision, 2);
   assert.equal(approvedRes.body.soapNote.clinicianApproved, true);
   assert.equal(approvedRes.body.soapNote.isDraft, false);
+  assert.equal(approvedRes.body.soapNote.version, 2);
+  assert.deepEqual(approvedRes.body.soapNote.careGuide, careGuide);
+  assert.equal((await OpdToken.findById(token._id).lean()).soapNote.careGuide, undefined);
 
   // Subsequent note edit invalidates SOAP approval
   const editRes = await http(`/api/opd/tokens/${token._id}/notes`, "doctor", { doctorNotes: "Altered complaint after examination", revision: 2 }, "PATCH");

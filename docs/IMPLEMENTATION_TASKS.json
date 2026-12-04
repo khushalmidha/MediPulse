@@ -2422,7 +2422,9 @@
         "longAudioFixtureSeconds": 601,
         "longVideoFixtureSeconds": 301,
         "isolatedMongoRedisMediaFlowsPassed": 2,
-        "next": "Physical-device and EC2 media acceptance, then reviewed paired AWS release. Separately validate clinician-reviewed individualized draft workflow."
+        "next": "Physical-device and EC2 media acceptance and the reviewed paired AWS release. Evaluate automatic patient-specific draft generation separately.",
+        "clinicianAuthoredPersonalGuideDate": "2026-12-05",
+        "clinicianAuthoredPersonalGuideScope": "Online and OPD version-bound review of symptom explanations, nutrition, movement and home-care instructions, optional locally hosted exercise illustration, and patient release after visit completion."
       },
       "recommendationVerification": {
         "date": "2026-11-16",

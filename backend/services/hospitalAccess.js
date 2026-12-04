@@ -87,7 +87,9 @@ export const validateDepartmentReferences = async (hospitalId, update, departmen
 
 export const loadVisit = async (staff, tokenId, options) => {
   requireRecordId(tokenId, "token");
-  const token = await OpdToken.findOne({ _id: tokenId, hospitalId: staff.hospitalId });
+  const query = OpdToken.findOne({ _id: tokenId, hospitalId: staff.hospitalId });
+  if (staff.role === "DOCTOR") query.select("+soapNote.careGuide");
+  const token = await query;
   if (!token) throw accessError(404, "Visit not found");
   assertVisitAccess(staff, token, options);
   if (!(await validVisitReferences(token))) throw accessError(403, "Visit references do not belong to this hospital department");

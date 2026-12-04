@@ -9,6 +9,7 @@ import { Banner, Button, Card, Dialog, EmptyState, Field, LoadingState, StatusBa
 import { Feedback } from "../account/AccountUI";
 import { DraftBrief } from "../patient/PatientUI";
 import CallPanel from "../appointments/CallPanel";
+import CareGuideDraft from "./CareGuideDraft";
 import useFormTask from "../../hooks/useFormTask";
 import { clinicalPatientName, notesOf, textValue } from "../../utils/clinicalWorkspace";
 import "./clinical.css";
@@ -39,6 +40,7 @@ export function ActiveConsultation({ visit, hospital, disabled, refresh, onDirty
   const incoming = notesOf(visit, hospital), [notes, setNotes] = useState(incoming), [saved, setSaved] = useState(incoming), [conflict, setConflict] = useState(false);
   const baseline = useRef(incoming), current = useRef(notes), writeRevision = useRef(Number.isInteger(visit.revision) ? visit.revision : 0); current.current = notes;
   const [soap, setSoap] = useState(visit.soapNote || null), [reviewed, setReviewed] = useState(false);
+  const [guideDraft, setGuideDraft] = useState(null);
   const soapSignature = useRef(JSON.stringify(visit.soapNote || null));
 
   // Orders and service departments for hospital consultations
@@ -113,7 +115,8 @@ export function ActiveConsultation({ visit, hospital, disabled, refresh, onDirty
   useEffect(() => { const load=clinicalLoad.current;void loadClinicalData();return()=>load.controller?.abort(); }, [loadClinicalData]);
 
   useEffect(() => { if ((Number.isInteger(visit.revision) ? visit.revision : 0) < writeRevision.current) return; if (incoming !== baseline.current) { if (current.current === baseline.current) setNotes(incoming); else if (current.current !== incoming) setConflict(true); baseline.current = incoming; setSaved(incoming); } }, [incoming, visit.revision]);
-  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
+  const hasUnsavedWork = dirty || guideDraft !== null;
+  useEffect(() => { onDirty(hasUnsavedWork); return () => onDirty(false); }, [hasUnsavedWork, onDirty]);
   useEffect(() => { onBusy(task.busy); return () => onBusy(false); }, [task.busy, onBusy]);
   useEffect(() => { if (task.feedback?.status === 409) refresh(); }, [task.feedback, refresh]);
   const denied = [401, 403, 404].includes(task.feedback?.status), blocked = disabled || task.busy || !task.online || conflict;
@@ -144,7 +147,12 @@ export function ActiveConsultation({ visit, hospital, disabled, refresh, onDirty
     writeRevision.current = result.data.revision; baseline.current = notes; setSaved(notes); setSoap(result.data.soapNote); soapSignature.current = JSON.stringify(result.data.soapNote); setReviewed(false); return result;
   }, () => { refresh(); task.setFeedback({ tone: "info", message: "SOAP draft prepared. Review it before approval." }); });
 
-  const approveSoap = () => task.run(signal => send("post", "soap-note/approve", { revision: writeRevision.current, noteVersion: soap.version }, signal), result => {
+  const approveSoap = () => task.run(signal => send("post", "soap-note/approve", {
+    revision: writeRevision.current,
+    noteVersion: soap.version,
+    ...(guideDraft && { careGuide: guideDraft, careGuideReviewed: reviewed }),
+  }, signal), result => {
+    setGuideDraft(null);
     writeRevision.current = result.data.revision; setSoap(result.data.soapNote); soapSignature.current = JSON.stringify(result.data.soapNote); setReviewed(false); refresh(); task.setFeedback({ tone: "info", message: "Clinician review recorded for this SOAP version." });
   });
 
@@ -274,9 +282,36 @@ export function ActiveConsultation({ visit, hospital, disabled, refresh, onDirty
 
     {activeCriticalAlerts.length > 0 && <div className="mp-critical-alert" role="alert"><h4><AlertTriangle size={18} aria-hidden="true" /> Critical Laboratory Value Alerts ({activeCriticalAlerts.length})</h4><p>Urgent test findings require immediate clinician review and version-bound acknowledgement.</p>{activeCriticalAlerts.map(order => <div key={order._id} className="mp-order-card" style={{ marginTop: 8 }}><div><strong>Order {order.accessionBarcode || order._id}</strong><p>Status: {order.orderStatus} · Report Version {order.reportVersion || 1}</p>{order.results?.filter(r => r.isCritical).map(r => <p key={r.parameterCode} style={{ color: "#b91c1c" }}><strong>{r.parameterName}:</strong> {r.value} {r.unit} (Critical {r.flag})</p>)}</div><Button variant="danger" onClick={() => acknowledgeCritical(order)} disabled={blocked}>Acknowledge Critical Alert</Button></div>)}</div>}
 
-    <div className="mp-clinical-columns"><div className="mp-stack"><Field as="textarea" label="Doctor notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={12000} disabled={task.busy} hint={hospital ? "Notes are saved when you click Save Notes or complete the consultation." : "Save reviewed clinician notes before leaving this workspace."} /><p className="mp-field-hint">{dirty ? "Unsaved draft" : "No unsaved note changes"}</p>{conflict && <Banner action={<Button variant="secondary" onClick={() => { setNotes(saved); setConflict(false); }}>Use latest saved notes</Button>}>Saved notes changed while you were editing. Your draft is retained. Copy any needed text and reconcile it with the latest saved notes before continuing.</Banner>}<div className="mp-actions"><Button variant="secondary" onClick={saveNotes} disabled={blocked}>Save Notes</Button>{!hospital && <Button variant="secondary" onClick={generateReceipt} disabled={blocked}>Generate consultation document</Button>}<Button onClick={() => setConfirm(true)} disabled={blocked}>Complete consultation</Button></div>
+    <div className="mp-clinical-columns"><div className="mp-stack"><Field as="textarea" label="Doctor notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={12000} disabled={task.busy} hint={hospital ? "Notes are saved when you click Save Notes or complete the consultation." : "Save reviewed clinician notes before leaving this workspace."} /><p className="mp-field-hint">{dirty ? "Unsaved draft" : "No unsaved note changes"}</p>{conflict && <Banner action={<Button variant="secondary" onClick={() => { setNotes(saved); setConflict(false); }}>Use latest saved notes</Button>}>Saved notes changed while you were editing. Your draft is retained. Copy any needed text and reconcile it with the latest saved notes before continuing.</Banner>}<div className="mp-actions"><Button variant="secondary" onClick={saveNotes} disabled={blocked}>Save Notes</Button>{!hospital && <Button variant="secondary" onClick={generateReceipt} disabled={blocked}>Generate consultation document</Button>}<Button onClick={() => setConfirm(true)} disabled={blocked || guideDraft !== null}>Complete consultation</Button></div>
 
-    <details className="mp-clinical-document"><summary>SOAP draft and clinician review</summary><p>Documentation support. Review every field and reconcile it with your own assessment before approving.</p><Button variant="secondary" onClick={generateSoap} disabled={blocked}>Generate SOAP draft</Button>{soap && <div className="mp-stack"><StatusBadge tone={soap.clinicianApproved ? "positive" : "warning"}>{soap.clinicianApproved ? "Clinician reviewed" : "Draft — review needed"}{soap.version ? ` · Version ${soap.version}` : ""}</StatusBadge>{["markdown", "subjective", "objective", "assessment", "plan"].filter(key => typeof soap[key] === "string" && soap[key].trim()).map(key => <section key={key}><h4>{key === "markdown" ? "Draft text" : key}</h4><pre>{soap[key]}</pre></section>)}{!soap.version && <p>This earlier draft needs regeneration before versioned review.</p>}{!soap.clinicianApproved && soap.version && <><label><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} disabled={blocked || dirty} /> I reviewed this version against the consultation and saved notes.</label><Button onClick={approveSoap} disabled={blocked || dirty || !reviewed}>Approve reviewed SOAP version</Button></>}</div>}</details>
+    <details className="mp-clinical-document">
+      <summary>SOAP draft and clinician review</summary>
+      <p>Review each field against your own assessment before approving.</p>
+      <Button variant="secondary" onClick={generateSoap} disabled={blocked}>Generate SOAP draft</Button>
+      {soap && <div className="mp-stack">
+        <StatusBadge tone={soap.clinicianApproved ? "positive" : "warning"}>
+          {soap.clinicianApproved ? "Clinician reviewed" : "Draft — review needed"}
+          {soap.version ? ` · Version ${soap.version}` : ""}
+        </StatusBadge>
+        {["markdown", "subjective", "objective", "assessment", "plan"].filter(key => typeof soap[key] === "string" && soap[key].trim())
+          .map(key => <section key={key}><h4>{key === "markdown" ? "Draft text" : key}</h4><pre>{soap[key]}</pre></section>)}
+        {!soap.version && <p>This earlier draft needs regeneration before versioned review.</p>}
+        {Boolean(soap.version) && <CareGuideDraft value={guideDraft} soap={soap} disabled={blocked}
+          onChange={value => { setGuideDraft(value); setReviewed(false); }}
+          onCancel={() => { setGuideDraft(null); setReviewed(false); }} />}
+        {Boolean(soap.version) && (!soap.clinicianApproved || guideDraft) && <>
+          <label>
+            <input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} disabled={blocked || dirty} />
+            {guideDraft
+              ? " I reviewed this SOAP version and the exact patient Care Guide against the consultation and saved notes."
+              : " I reviewed this version against the consultation and saved notes."}
+          </label>
+          <Button onClick={approveSoap} disabled={blocked || dirty || !reviewed || Boolean(guideDraft?.illustration && !guideDraft.movement?.trim())}>
+            {guideDraft ? "Approve SOAP and patient Care Guide" : "Approve reviewed SOAP version"}
+          </Button>
+        </>}
+      </div>}
+    </details>
 
     {visit.receiptGeneratedAt && <p className="mp-field-hint">Document recorded {new Date(visit.receiptGeneratedAt).toLocaleString()}</p>}{textValue(visit.receiptText) && <details className="mp-clinical-document"><summary>Review consultation document</summary><pre>{visit.receiptText}</pre></details>}
 

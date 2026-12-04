@@ -18,7 +18,7 @@ export const checkClinicalEdit = (appointment, revision, completed = false) => {
   if ((appointment.revision || 0) !== revision) throw accessError(409, "Visit changed. Refresh and reconcile your draft before saving.");
 };
 // Every edit and its prior clinical snapshot commit in the same document update.
-export async function commitClinicalEdit({ appointment, revision, actorId, fields, unset = [], reason, completed = false, condition = {} }) {
+export async function commitClinicalEdit({ appointment, revision, actorId, fields, unset = [], reason, completed = false, condition = {}, includeCareGuide = false }) {
   checkClinicalEdit(appointment, revision, completed);
   const prior = appointment.toObject ? appointment.toObject() : appointment;
   const filter = { _id: appointment._id, doctor: appointment.doctor?._id || appointment.doctor,
@@ -29,7 +29,9 @@ export async function commitClinicalEdit({ appointment, revision, actorId, field
     actorId, reason, recordedAt: new Date(),
   } } };
   if (unset.length) update.$unset = Object.fromEntries(unset.map(key => [key, ""]));
-  const changed = await Appointment.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+  const write = Appointment.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+  if (includeCareGuide) write.select("+soapNote.careGuide");
+  const changed = await write;
   if (!changed) throw accessError(409, "Visit changed. Refresh and reconcile your draft before saving.");
   return changed;
 }
@@ -40,7 +42,7 @@ export const checkTokenClinicalEdit = (token, revision, completed = false) => {
   if ((token.revision || 0) !== revision) throw accessError(409, "Visit changed. Refresh and reconcile your draft before saving.");
 };
 
-export async function commitTokenClinicalEdit({ token, revision, actorId, fields, unset = [], reason, completed = false, condition = {} }) {
+export async function commitTokenClinicalEdit({ token, revision, actorId, fields, unset = [], reason, completed = false, condition = {}, includeCareGuide = false }) {
   checkTokenClinicalEdit(token, revision, completed);
   const prior = token.toObject ? token.toObject() : token;
   const filter = { _id: token._id, doctorId: token.doctorId?._id || token.doctorId,
@@ -50,7 +52,9 @@ export async function commitTokenClinicalEdit({ token, revision, actorId, fields
     actorId, reason, recordedAt: new Date(),
   } } };
   if (unset.length) update.$unset = Object.fromEntries(unset.map(key => [key, ""]));
-  const changed = await OpdToken.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+  const write = OpdToken.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+  if (includeCareGuide) write.select("+soapNote.careGuide");
+  const changed = await write;
   if (!changed) throw accessError(409, "Visit changed. Refresh and reconcile your draft before saving.");
   return changed;
 }

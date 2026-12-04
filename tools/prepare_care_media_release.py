@@ -2,6 +2,7 @@
 import base64
 import gzip
 import hashlib
+import json
 import re
 import shlex
 import subprocess
@@ -10,8 +11,16 @@ from aws_native_pilot import PRIVATE, REPO
 
 REPOSITORY = "https://github.com/khushalmidha/MediPulse.git"
 INSTANCE = "i-0e99a3d554dfd8921"
+ACCOUNT = "250368538081"
+REGION = "us-east-1"
 UPDATER = "/usr/local/lib/medipulse-autodeploy/autodeploy.py"
-MODELS = ("backend/model/message.js", "backend/model/reel.js", "backend/model/staffMessage.js")
+MODELS = (
+    "backend/model/appointment.js",
+    "backend/model/message.js",
+    "backend/model/opdToken.js",
+    "backend/model/reel.js",
+    "backend/model/staffMessage.js",
+)
 
 
 def render(source, updater):
@@ -39,6 +48,28 @@ echo CARE_MEDIA_RELEASE_BUILD_QUEUED
 """
 
 
+def render_cloudshell(source, owner_command):
+    request = {
+        "DocumentName": "AWS-RunShellScript",
+        "InstanceIds": [INSTANCE],
+        "TimeoutSeconds": 180,
+        "Comment": f"MediPulse care and media release {source[:8]}",
+        "Parameters": {"commands": [owner_command.strip()], "executionTimeout": ["180"]},
+    }
+    payload = shlex.quote(json.dumps(request, separators=(",", ":")))
+    invocation = f'--region {REGION} --command-id "$command_id" --instance-id {INSTANCE}'
+    script = "; ".join([
+        "set -eu",
+        f"account=$(aws sts get-caller-identity --region {REGION} --query Account --output text --no-cli-pager)",
+        f'test "$account" = {ACCOUNT} || {{ echo "Wrong AWS account. Release was not sent." >&2; exit 1; }}',
+        f"command_id=$(aws ssm send-command --region {REGION} --cli-input-json {payload} --query Command.CommandId --output text --no-cli-pager)",
+        'printf "SSM command ID: %s\\n" "$command_id"',
+        f"aws ssm wait command-executed {invocation} || true",
+        f"aws ssm get-command-invocation {invocation} --output json --no-cli-pager",
+    ])
+    return "/bin/bash -c " + shlex.quote(script) + "\n"
+
+
 def main():
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
     updater = subprocess.check_output(["git", "show", f"{source}:deploy/aws/autodeploy.py"], cwd=REPO)
@@ -47,6 +78,9 @@ def main():
     path = PRIVATE / "release-care-media-owner-command.txt"
     path.write_bytes(command.encode())
     print(f"{source} {path} ({len(command)} characters)")
+    cloudshell = PRIVATE / "release-care-media-cloudshell.txt"
+    cloudshell.write_bytes(render_cloudshell(source, command).encode())
+    print(f"{source} {cloudshell}")
 
 
 if __name__ == "__main__":

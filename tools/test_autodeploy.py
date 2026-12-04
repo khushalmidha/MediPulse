@@ -26,7 +26,7 @@ class AutoDeploy(unittest.TestCase):
             deploy.assert_not_called()
 
     def test_reviewed_release_command_uses_valid_bash_and_preserves_timer(self):
-        from prepare_care_media_release import render, INSTANCE
+        from prepare_care_media_release import render, render_cloudshell, INSTANCE, ACCOUNT
         script = render('a'*40, path.read_bytes())
         self.assertIn(INSTANCE, script)
         self.assertIn('refs/heads/main', script)
@@ -34,6 +34,14 @@ class AutoDeploy(unittest.TestCase):
         self.assertNotIn('systemctl stop', script)
         with tempfile.TemporaryDirectory() as temporary:
             file=Path(temporary)/'release.sh';file.write_bytes(script.encode())
+            subprocess.run(['C:/Program Files/Git/bin/bash.exe','-n',str(file)],check=True,capture_output=True)
+            owner_command = "/bin/bash -c " + shlex.quote(script)
+            cloud_command = render_cloudshell("a" * 40, owner_command)
+            self.assertIn(ACCOUNT, cloud_command)
+            self.assertIn(INSTANCE, cloud_command)
+            self.assertIn("ssm send-command", cloud_command)
+            self.assertLess(len(cloud_command), 15000)
+            file.write_bytes(cloud_command.encode())
             subprocess.run(['C:/Program Files/Git/bin/bash.exe','-n',str(file)],check=True,capture_output=True)
     def test_pinned_installer_checks_exact_instance_and_fits_ssm(self):
         import install_autodeploy as install

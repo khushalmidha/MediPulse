@@ -1,5 +1,6 @@
 import { getQueuePauseState } from "../services/queueControls.js";
 import { clinicalRevision, clinicalNotes, notesHash, checkClinicalEdit, commitClinicalEdit, invalidateSoap, soapApprovalFields } from "../services/clinicalWrites.js";
+import { reviewedCareGuideFields } from "../services/careGuide.js";
 import { visitPatientDisplay } from "../services/visitPatientDisplay.js";
 import { appointmentPosition } from "../services/appointmentPosition.js";
 import Hospital from "../model/hospital.js";
@@ -225,6 +226,7 @@ const buildDoctorQueuePayloadRaw = async (doctorId, selectedQueueKey) => {
   const hospitals = await Hospital.find({ _id: { $in: memberships.map(staff => staff.hospitalId) }, status: "active" }).select("name slug").lean();
   const practiceKeys = [`independent:${rootId}`, ...hospitals.map(hospital => `hospital:${normalizeId(hospital)}`)];
   const rows = await Appointment.find({ doctor: { $in: allIds }, practiceKey: { $in: practiceKeys }, status: { $in: ["queued", "active"] } })
+    .select("+soapNote.careGuide")
     .sort({ createdAt: 1, _id: 1 }).populate("user", "firstName lastName email familyMembers._id familyMembers.name").lean();
   const tokens = await OpdToken.find({ appointmentId: { $in: rows.map((row) => row._id) } }).select("appointmentId arrivedAt tokenNumber status").lean();
   const tokenFor = (row) => tokens.find((token) => normalizeId(token.appointmentId) === normalizeId(row));
@@ -1006,13 +1008,18 @@ const approveSoapNote = async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.appointmentId)) return res.status(400).json({ message: "Invalid appointment id" });
   const revision = clinicalRevision(req.body?.revision), noteVersion = req.body?.noteVersion;
   if (!Number.isSafeInteger(noteVersion) || noteVersion < 1) throw accessError(400, "A reviewed SOAP version is required");
-  const appointment = await Appointment.findById(req.params.appointmentId);
+  const appointment = await Appointment.findById(req.params.appointmentId).select("+soapNote.careGuide");
   if (!appointment) return res.status(404).json({ message: "Appointment not found" });
   if (!(await getLinkedDoctorIds(req.auth.id)).includes(normalizeId(appointment.doctor))) return res.status(403).json({ message: "You cannot approve notes for this appointment" });
   if (appointment.soapNote?.version !== noteVersion || appointment.soapNote.sourceNotesHash !== notesHash(appointment.doctorNotes)) throw accessError(409, "SOAP draft or source notes changed. Generate and review the latest draft.");
   const changed = await commitClinicalEdit({ appointment, revision, actorId: req.auth.id, completed: true, reason: "soap-review",
     condition: { "soapNote.version": noteVersion, "soapNote.sourceNotesHash": notesHash(appointment.doctorNotes) },
-    fields: { "soapNote.isDraft": false, "soapNote.clinicianApproved": true, "soapNote.approvedBy": req.auth.id, "soapNote.approvedAt": new Date() } });
+    fields: {
+      "soapNote.isDraft": false, "soapNote.clinicianApproved": true, "soapNote.approvedBy": req.auth.id, "soapNote.approvedAt": new Date(),
+      ...reviewedCareGuideFields(req.body, noteVersion),
+    },
+    includeCareGuide: true,
+  });
   return res.json({ message: "SOAP note approved by clinician", soapNote: changed.soapNote, revision: changed.revision });
 };
 

@@ -1,5 +1,9 @@
 # Implementation status - final scope reconciliation, 23 October 2026
 
+## Clinician-reviewed personal Care Guide — 5 December 2026
+
+Online and OPD doctors can use the current SOAP assessment as a starting point, then author and approve the exact patient-facing symptom, nutrition, exercise and home-care plan. Medi shows the approved plan and selected exercise illustrations on completed self-visits. The guide supports local speech playback. Patient-specific automated generation requires a separate clinical evaluation before real patient data can be used. The paired release is pending on AWS.
+
 The paired care/chat/episodes release includes the one-time AWS updater command and a version check for approved online and OPD care plans. Local speech reads the selected plan only on devices with a local voice. The current production revision still predates this candidate. The existing AWS Console Run Command is needed to apply the paired release because the local deployer session expired and its production SendCommand grant previously expired.
 
 ## Care and communication release candidate - 4 December 2026

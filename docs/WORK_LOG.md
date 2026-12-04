@@ -1,5 +1,11 @@
 # MediPulse work log
 
+## Clinician-reviewed personal Care Guide - 5 December 2026
+
+Extended online and OPD SOAP review with an optional patient Care Guide. Clinicians can start from the current assessment, edit the four patient-facing sections and attach an attributed exercise illustration. Approval commits the content and source version together. The timeline releases it only for a completed visit with still-current clinician approval. Ordinary queries omit the structured clinical guidance and historical snapshots. Patients can listen using a local device voice. No provider change or database migration is required.
+
+Local Care Guide, timeline and queue tests passed 13/13. Clinical integration tests passed 27/27 against isolated MongoDB and Redis, including assigned-doctor approval and withheld content before completion. Antigravity Gemini 4 Hydrogen High reviewed mobile wrapping and keyboard focus from an isolated source copy. AWS deployment remains pending because the configured CLI sessions expired. The release generator can produce the exact account-, instance- and source-bound CloudShell command.
+
 ## Paired care and media release preparation - 4 December 2026
 
 Completed isolated Mongo/Redis media tests for persisted community photo access and moderation, plus verified-author audio episode upload, outbox processing, publication, separate feed and authenticated range playback. Medi reads the exact approved online or OPD plan when a local speech voice is available. The patient timeline now verifies the source notes hash and approval state before returning the plan. Prepared a fixed-instance command for the paired release. It pins main, uses the existing updater with an exact model-file allowlist, and keeps the live timer and rollback. Fixed the missing read-only frontend bind for backend test utilities. Updater safety tests9/9 and patient timeline tests4/4 passed. AWS CLI session remains expired.

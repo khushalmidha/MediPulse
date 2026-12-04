@@ -11,6 +11,7 @@ import { localTestTargets } from "../../util/testTargets.js";
 import { sessionToken } from "../fixtures/sessionToken.js";
 import routes from "../../routes/appointment.js";
 import copilotRoutes from "../../routes/copilot.js";
+import patientRoutes from "../../routes/patientPortal.js";
 import Appointment from "../../model/appointment.js";
 import User from "../../model/user.js";
 import Doctor from "../../model/doctor.js";
@@ -41,7 +42,7 @@ before(async()=>{
  doctor=await Doctor.create({firstName:"Synthetic",email:"doctor@example.invalid",password:"synthetic-password",gender:"other",experience:{years:1,expertise:"Fixture"}});
  const foreign=await Doctor.create({firstName:"Other Synthetic",email:"foreign@example.invalid",password:"synthetic-password",gender:"other",experience:{years:1,expertise:"Fixture"}});
  auth.doctor=await sessionToken(doctor,"doctor");auth.patient=await sessionToken(patient,"user");auth.foreign=await sessionToken(foreign,"doctor");
- const app=express();app.use(express.json(),cookieParser());app.use("/appointment",routes);app.use(copilotMount,copilotRoutes);app.use("/doctor",doctorRoutes);app.use((err,_req,res,_next)=>res.status(err.status||500).json({message:err.status?err.message:"Isolated failure"}));
+ const app=express();app.use(express.json(),cookieParser());app.use("/appointment",routes);app.use(copilotMount,copilotRoutes);app.use("/doctor",doctorRoutes);app.use("/api/patients",patientRoutes);app.use((err,_req,res,_next)=>res.status(err.status||500).json({message:err.status?err.message:"Isolated failure"}));
  server=app.listen(0,"127.0.0.1");await once(server,"listening");origin="http://127.0.0.1:"+server.address().port;
 });
 beforeEach(async()=>{await Appointment.deleteMany({});});
@@ -54,7 +55,7 @@ test("notes require typed text/revision and assigned doctor access",async()=>{
 });
 test("parallel saves have one winner and preserve the previous clinical snapshot",async()=>{
  const row=await visit();const results=await Promise.all([notes(row,0,"Tab A"),notes(row,0,"Tab B")]);assert.deepEqual(results.map(x=>x.status).sort(),[200,409]);
- const saved=await Appointment.findById(row._id);assert.equal(saved.revision,1);assert.equal(saved.clinicalHistory.length,1);assert.equal(saved.clinicalHistory[0].doctorNotes,"Original synthetic note");assert.equal(String(saved.clinicalHistory[0].actorId),String(doctor._id));
+ const saved=await Appointment.findById(row._id).select("+clinicalHistory");assert.equal(saved.revision,1);assert.equal(saved.clinicalHistory.length,1);assert.equal(saved.clinicalHistory[0].doctorNotes,"Original synthetic note");assert.equal(String(saved.clinicalHistory[0].actorId),String(doctor._id));
  assert.equal((await notes(row,0,"late overwrite")).status,409);assert.equal((await Appointment.findById(row._id)).doctorNotes,saved.doctorNotes);
 });
 test("terminal records refuse note and document replacement",async()=>{
@@ -76,12 +77,34 @@ test("SOAP review binds record revision, generated version and source notes",asy
  assert.equal((await http(path(row,"soap-note/approve"),{revision:1})).status,400);assert.equal((await http(path(row,"soap-note/approve"),{revision:1,noteVersion:99})).status,409);
  const approved=await http(path(row,"soap-note/approve"),{revision:1,noteVersion:1});assert.equal(approved.status,200);assert.equal(approved.body.revision,2);assert.equal(approved.body.soapNote.clinicianApproved,true);
  assert.equal((await notes(row,2,"Changed source note")).status,200);assert.equal((await http(path(row,"soap-note/approve"),{revision:3,noteVersion:1})).status,409);
- const saved=await Appointment.findById(row._id);assert.equal(saved.soapNote.clinicianApproved,false);assert.ok(saved.clinicalHistory.some(x=>x.soapNote?.clinicianApproved===true));
+ const saved=await Appointment.findById(row._id).select("+clinicalHistory");assert.equal(saved.soapNote.clinicianApproved,false);assert.ok(saved.clinicalHistory.some(x=>x.soapNote?.clinicianApproved===true));
 });
+test("only the assigned doctor can approve the exact Care Guide, and it stays private until the visit ends", async () => {
+ const row = await visit();
+ const generated = await http(`${copilotMount}/${row._id}/generate-soap`, { revision: 0, doctorNotes: "Synthetic guide source" });
+ assert.equal(generated.status, 200);
+ const pathToApprove = path(row, "soap-note/approve");
+ const body = { revision: 1, noteVersion: 1, careGuide: { nutrition: "Synthetic individualized food plan" } };
+ assert.equal((await http(pathToApprove, body)).status, 400);
+ assert.equal((await http(pathToApprove, { ...body, careGuideReviewed: true }, "patient")).status, 403);
+ assert.equal((await http(pathToApprove, { ...body, careGuideReviewed: true }, "foreign")).status, 403);
+ const approved = await http(pathToApprove, { ...body, careGuideReviewed: true });
+ assert.equal(approved.status, 200);
+ assert.equal(approved.body.soapNote.version, 2);
+ assert.deepEqual(approved.body.soapNote.careGuide, body.careGuide);
+ assert.equal((await Appointment.findById(row._id).lean()).soapNote.careGuide, undefined);
+ const active = await http("/api/patients/me/health-timeline", undefined, "patient", "GET");
+ assert.equal(active.status, 200);
+ assert.equal(active.body.items.some(item => item.id === String(row._id)), false);
+ assert.equal((await http(path(row, "end"), { revision: 2 })).status, 200);
+ const completed = await http("/api/patients/me/health-timeline", undefined, "patient", "GET");
+ assert.deepEqual(completed.body.items.find(item => item.id === String(row._id)).clinicalSummary.careGuide, body.careGuide);
+});
+
 test("legacy reviewed SOAP stays preserved without bypassing versioned approval",async()=>{
  const row=await visit({soapNote:{markdown:"Preserved historical review",clinicianApproved:true,isDraft:false,approvedBy:doctor._id,approvedAt:new Date()}});
  assert.equal((await http(path(row,"soap-note/approve"),{revision:0,noteVersion:1})).status,409);assert.equal((await notes(row,0)).status,200);
- const saved=await Appointment.findById(row._id);assert.equal(saved.clinicalHistory[0].soapNote.markdown,"Preserved historical review");assert.equal(saved.clinicalHistory[0].soapNote.clinicianApproved,true);
+ const saved=await Appointment.findById(row._id).select("+clinicalHistory");assert.equal(saved.clinicalHistory[0].soapNote.markdown,"Preserved historical review");assert.equal(saved.clinicalHistory[0].soapNote.clinicianApproved,true);
 });
 test("clinical compare-and-set loses safely against a completion revision",async()=>{
  const row=await visit();await Appointment.updateOne({_id:row._id,revision:0},{$set:{status:"completed"},$inc:{revision:1}});
@@ -98,7 +121,7 @@ test("real completion uses the saved revision and preserves reviewed SOAP and pa
 test("parallel SOAP approvals cannot both record a review",async()=>{
  const row=await visit();assert.equal((await http(`${copilotMount}/${row._id}/generate-soap`,{revision:0,doctorNotes:"Review source"})).status,200);
  const results=await Promise.all([http(path(row,"soap-note/approve"),{revision:1,noteVersion:1}),http(path(row,"soap-note/approve"),{revision:1,noteVersion:1})]);assert.deepEqual(results.map(x=>x.status).sort(),[200,409]);
- const saved=await Appointment.findById(row._id);assert.equal(saved.revision,2);assert.equal(saved.clinicalHistory.length,2);
+ const saved=await Appointment.findById(row._id).select("+clinicalHistory");assert.equal(saved.revision,2);assert.equal(saved.clinicalHistory.length,2);
 });
 test("a legacy active row without persisted revision accepts only one initial save",async()=>{
  const row=await visit();await Appointment.collection.updateOne({_id:row._id},{$unset:{revision:""}});
@@ -109,7 +132,7 @@ test("a legacy active row without persisted revision accepts only one initial sa
 test("completion retains the preceding unapproved SOAP draft in clinical history",async()=>{
  const row=await visit({soapNote:{markdown:"Earlier synthetic unapproved draft",isDraft:true,clinicianApproved:false}});
  const result=await http(path(row,"end"),{revision:0});assert.equal(result.status,200,result.body.message);
- const saved=await Appointment.findById(row._id);assert.equal(saved.status,"completed");
+ const saved=await Appointment.findById(row._id).select("+clinicalHistory");assert.equal(saved.status,"completed");
  assert.ok(saved.clinicalHistory.some(snapshot=>snapshot.reason==="completion-draft" && snapshot.soapNote?.markdown==="Earlier synthetic unapproved draft"));
 });
 
@@ -154,7 +177,7 @@ test("both clinical write endpoints share one concurrent winner and preserve rev
  const row=await visit({draftNotes:"Earlier synthetic draft",soapNote:{markdown:"Earlier reviewed text",version:1,clinicianApproved:true,isDraft:false}});
  const results=await Promise.all([notes(row,0,"Endpoint A"),http(recordPath(row),{revision:0,doctorNotes:"Endpoint B"},"doctor","PUT")]);
  assert.deepEqual(results.map(result=>result.status).sort(),[200,409]);
- const saved=await Appointment.findById(row._id);assert.equal(saved.revision,1);assert.equal(saved.soapNote.clinicianApproved,false);assert.equal(saved.clinicalHistory[0].draftNotes,"Earlier synthetic draft");assert.equal(saved.clinicalHistory[0].soapNote.clinicianApproved,true);
+ const saved=await Appointment.findById(row._id).select("+clinicalHistory");assert.equal(saved.revision,1);assert.equal(saved.soapNote.clinicianApproved,false);assert.equal(saved.clinicalHistory[0].draftNotes,"Earlier synthetic draft");assert.equal(saved.clinicalHistory[0].soapNote.clinicianApproved,true);
 });
 
 test("consultation records reject malformed input, invented scheduled status and foreign actors",async()=>{
