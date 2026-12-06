@@ -43,8 +43,23 @@ printf %s {payload} | base64 -d | gzip -d >{UPDATER}.next
 printf '%s\\n' {checksum} | sha256sum -c -
 /usr/bin/python3 -m py_compile {UPDATER}.next
 mv {UPDATER}.next {UPDATER}
-systemd-run --unit=medipulse-care-media-release --collect --property=Type=exec --property=RuntimeMaxSec=5400 --property=UMask=0077 --property=Nice=10 /usr/bin/python3 {UPDATER} --reviewed-source {source} {model_arguments}
-echo CARE_MEDIA_RELEASE_BUILD_QUEUED
+if ! systemd-run --unit=medipulse-care-media-release --wait --pipe --collect --property=Type=exec --property=RuntimeMaxSec=5400 --property=UMask=0077 --property=Nice=10 /usr/bin/python3 {UPDATER} --reviewed-source {source} {model_arguments} </dev/null; then
+    echo CARE_MEDIA_RELEASE_FAILED
+    log=/var/log/medipulse-autodeploy/{source}.log
+    if test -f "$log"; then tail -n 40 "$log"; fi
+    exit 1
+fi
+/usr/bin/python3 - {source} <<'PY'
+import json
+import sys
+from pathlib import Path
+
+source = sys.argv[1]
+state = json.loads(Path('/var/lib/medipulse-autodeploy/state.json').read_text())
+if state.get('frontend_source') != source or state.get('backend_source') != source:
+    raise SystemExit('MediPulse deployment did not publish the reviewed revision')
+print('CARE_MEDIA_RELEASE_DEPLOYED', source)
+PY
 """
 
 
@@ -54,7 +69,7 @@ def render_cloudshell(source, owner_command):
         "InstanceIds": [INSTANCE],
         "TimeoutSeconds": 180,
         "Comment": f"MediPulse care and media release {source[:8]}",
-        "Parameters": {"commands": [owner_command.strip()], "executionTimeout": ["180"]},
+        "Parameters": {"commands": [owner_command.strip()], "executionTimeout": ["5700"]},
     }
     payload = shlex.quote(json.dumps(request, separators=(",", ":")))
     invocation = f'--region {REGION} --command-id "$command_id" --instance-id {INSTANCE}'

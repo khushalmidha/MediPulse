@@ -83,6 +83,23 @@ def verify_frontend(expected):
         assert response.headers.get('X-MediPulse-Origin')=='aws-ec2'
         assert hashlib.sha256(response.read()).hexdigest()==expected,'Public frontend does not match the candidate'
 
+def prepare_build_sources(work):
+    # The systemd service creates a root-private checkout. Docker preserves COPY
+    # modes and bind mounts, so the non-root image user needs readable sources.
+    work = work.resolve()
+    tracked = command('git', 'ls-files', '-z', '--', 'backend', 'frontend', cwd=work)
+    directories = set()
+    for relative in filter(None, tracked.split('\0')):
+        path = work / relative
+        assert path.is_file() and path.resolve() == path and path.is_relative_to(work), 'Invalid build source path'
+        path.chmod(0o755 if path.stat().st_mode & 0o100 else 0o644)
+        for directory in path.parents:
+            if directory == work:
+                break
+            directories.add(directory)
+    for directory in directories:
+        directory.chmod(0o755)
+
 def deploy(state,source,work,frontend_changed,backend_changed):
     old_index=(FRONTEND/'index.html').read_bytes()
     old_overlay=OVERLAY.read_bytes()
@@ -94,6 +111,7 @@ def deploy(state,source,work,frontend_changed,backend_changed):
     assert shutil.disk_usage(ROOT).free>5*1024**3,'Less than5GiB free; keep current deployment'
     health(20)
     if backend_changed:
+        prepare_build_sources(work)
         manifest=json.loads((work/'backend/package.json').read_text())
         assert manifest['scripts']['start']=='node index.js','Changed startup command requires manual review'
         tag='medipulse-auto:'+source[:12]

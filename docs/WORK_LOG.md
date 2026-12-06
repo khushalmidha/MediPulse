@@ -1,5 +1,9 @@
 # MediPulse work log
 
+## Paired AWS release recovery - 6 December 2026
+
+AWS Systems Manager started the reviewed e2a642d release. The follow-up state reported a failed release and retained the healthy frontend and backend. The visible console excerpt cut off the detailed failure. Reproduced a specific defect in the updater under its 0077 umask. The production Docker user's isolated test container could not read bind-mounted checkout files, and Docker COPY preserves the source file modes. The updater now normalizes only tracked backend and frontend build inputs within the private checkout. Verified non-root access and preservation of the private checkout and an untracked fixture in Linux Docker. All 10 updater tests passed. The revised owner command reports the final result and includes the end of the build log on failure.
+
 ## Clinician-reviewed personal Care Guide - 5 December 2026
 
 Extended online and OPD SOAP review with an optional patient Care Guide. Clinicians can start from the current assessment, edit the four patient-facing sections and attach an attributed exercise illustration. Approval commits the content and source version together. The timeline releases it only for a completed visit with still-current clinician approval. Ordinary queries omit the structured clinical guidance and historical snapshots. Patients can listen using a local device voice. No provider change or database migration is required.

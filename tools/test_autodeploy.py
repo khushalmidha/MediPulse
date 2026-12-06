@@ -13,6 +13,26 @@ spec=importlib.util.spec_from_file_location('autodeploy',path)
 auto=importlib.util.module_from_spec(spec);spec.loader.exec_module(auto)
 
 class AutoDeploy(unittest.TestCase):
+    def test_build_source_modes_leave_private_and_generated_paths_alone(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary).resolve()
+            test_source = work / 'backend/tests/bootstrap.js'
+            frontend_source = work / 'frontend/src/fixture.js'
+            ignored = work / 'backend/.env'
+            for path in (test_source, frontend_source, ignored):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('synthetic fixture')
+
+            with patch.object(auto, 'command', return_value='backend/tests/bootstrap.js\0frontend/src/fixture.js\0') as tracked, patch.object(Path, 'chmod', autospec=True) as set_mode:
+                auto.prepare_build_sources(work)
+
+            tracked.assert_called_once_with('git', 'ls-files', '-z', '--', 'backend', 'frontend', cwd=work)
+            modes = {entry.args[0]: entry.args[1] for entry in set_mode.call_args_list}
+            self.assertEqual(modes, {
+                test_source: 0o644, test_source.parent: 0o755, test_source.parent.parent: 0o755,
+                frontend_source: 0o644, frontend_source.parent: 0o755, frontend_source.parent.parent: 0o755,
+            })
+
     def test_reviewed_release_requires_exact_main_and_exact_model_paths(self):
         from prepare_care_media_release import MODELS
         source = 'a' * 40
@@ -31,6 +51,9 @@ class AutoDeploy(unittest.TestCase):
         self.assertIn(INSTANCE, script)
         self.assertIn('refs/heads/main', script)
         self.assertIn('systemctl is-enabled', script)
+        self.assertIn('--wait --pipe --collect', script)
+        self.assertIn('CARE_MEDIA_RELEASE_FAILED', script)
+        self.assertIn('CARE_MEDIA_RELEASE_DEPLOYED', script)
         self.assertNotIn('systemctl stop', script)
         with tempfile.TemporaryDirectory() as temporary:
             file=Path(temporary)/'release.sh';file.write_bytes(script.encode())
@@ -100,8 +123,9 @@ class AutoDeploy(unittest.TestCase):
             old=('services:\n  backend:\n    image: sha256:'+'b'*64+'\n').encode();overlay=root/'overlay';overlay.write_bytes(old)
             work=root/'work';(work/'backend').mkdir(parents=True);(work/'backend/package.json').write_text('{"scripts":{"start":"node index.js"}}')
             state={'frontend_source':'1'*40,'backend_source':'1'*40}
-            with patch.object(auto,'FRONTEND',front),patch.object(auto,'OVERLAY',overlay),patch.object(auto,'ROOT',root),patch.object(auto,'LOGS',root),patch.object(auto,'save'),patch.object(auto,'health'),patch.object(auto,'command',return_value='sha256:'+'a'*64),patch.object(auto,'restart_backend',side_effect=[RuntimeError('new backend not ready'),None]) as restart:
+            with patch.object(auto,'FRONTEND',front),patch.object(auto,'OVERLAY',overlay),patch.object(auto,'ROOT',root),patch.object(auto,'LOGS',root),patch.object(auto,'save'),patch.object(auto,'health'),patch.object(auto,'prepare_build_sources') as prepare,patch.object(auto,'command',return_value='sha256:'+'a'*64),patch.object(auto,'restart_backend',side_effect=[RuntimeError('new backend not ready'),None]) as restart:
                 with self.assertRaisesRegex(RuntimeError,'new backend not ready'):auto.deploy(state,'2'*40,work,False,True)
+                prepare.assert_called_once_with(work)
                 self.assertEqual(restart.call_args_list[-1].args[0],old);self.assertEqual(state['backend_source'],'1'*40)
 
 if __name__=='__main__':unittest.main()
