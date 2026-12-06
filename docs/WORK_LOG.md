@@ -1,5 +1,13 @@
 # MediPulse work log
 
+## Demo booking redemption — 7 December 2026
+
+Integrated Care Guide points with the existing reservation and payment transaction. The checkout offers exactly 1,000 points for ₹100 off an eligible self-booked scheduled independent online visit. The fee must exceed ₹100 to keep a positive demo-wallet payment within the existing refund workflow. The hold uses no points. Confirmation retries preserve the original choice and request key. The original paid amount, gross fee and points discount remain separately available in the receipt. The appointment snapshot and payment ledger are checked before refund. Cancellation returns the exact demo payment and restores points in the same transaction, including when new redemptions have been disabled. A same-fee reschedule preserves the confirmed booking and payment.
+
+Verified the three reward integration cases with isolated MongoDB/Redis, including concurrent confirmation and refund, forced rollback after debits, and ineligible or expired holds. Build and targeted lint passed, with 62 UI units and three mobile checkout and cancellation checks.
+
+Local demo activation uses `CARE_BOOKING_REWARDS_ENABLED=true` in the backend process. The feature defaults to off. Tests use isolated synthetic MongoDB and Redis. AWS and real-money redemption remain pending the paired release review and an agreed funding and settlement policy. Next, extend the hospital worklist with recorded follow-up outcomes and closed-loop referrals.
+
 ## Personalized daily Care Courses and OPD follow-ups — 7 December 2026
 
 Astra Medium reviewed clinical boundaries, the booking and refund path, and hospital SaaS priorities. Antigravity Gemini 4 Hydrogen High reviewed synthetic UI source. Applied mobile wrapping, details controls that keep their state while editing, and keyboard focus after adding or removing a course or day. No patient records were sent to either reviewer.

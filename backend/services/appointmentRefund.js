@@ -5,6 +5,7 @@ import { moneyTransaction } from "./moneyTransaction.js";
 import { refundInSession, afterTransferCommit } from "./virtualLedger.js";
 import { transitionVisit } from "./visitTransitions.js";
 import { amountToMinor, moneyError } from "../util/money.js";
+import { restoreBookingReward } from "./careBookingRewards.js";
 
 // One cancellation identity is shared by manual, automatic and restart recovery.
 export const refundAppointment = async ({ appointmentId, expectedRevision, session: providedSession, now = new Date() }) => {
@@ -16,6 +17,11 @@ export const refundAppointment = async ({ appointmentId, expectedRevision, sessi
     if (!original || original.type !== "PAYMENT" || original.senderRole !== "user" || original.receiverRole !== "doctor"
       || String(original.senderId) !== String(appointment.user) || String(original.receiverId) !== String(appointment.doctor)
       || original.amountMinor !== amountToMinor(appointment.payment.amount)) throw moneyError(409, "Appointment payment needs reviewed reconciliation");
+    const pricing = appointment.feeSnapshot;
+    if (pricing?.rewardPoints && (!Number.isSafeInteger(pricing.rewardPoints) || pricing.rewardPoints < 1
+      || !Number.isSafeInteger(pricing.rewardDiscountMinor) || pricing.rewardDiscountMinor < 1
+      || pricing.amountMinor - pricing.rewardDiscountMinor !== original.amountMinor
+      || appointment.payment.amountMinor !== original.amountMinor)) throw moneyError(409, "Booking discount needs reviewed reconciliation");
     const key = `appointment-refund-${appointment._id}`;
     if (appointment.payment.refundedAt) {
       if (original.status !== "REFUNDED" || original.refundedMinor !== original.amountMinor) throw moneyError(409, "Recorded refund disagrees with ledger");
@@ -32,8 +38,9 @@ export const refundAppointment = async ({ appointmentId, expectedRevision, sessi
       financial = { refund, replay: true };
     } else financial = await refundInSession({ actorId: appointment.doctor, actorRole: "doctor", originalTransactionId: originalId,
       reason: "appointment-cancellation", idempotencyKey: key }, session);
+    const restoredReward = await restoreBookingReward(appointment, session);
     const changed = await transitionVisit({ appointmentId, action: "cancel", session, now, appointmentFields: {
-      endedReason: "refunded", "payment.refundId": financial.refund.refundId, "payment.refundedAt": new Date(),
+      endedReason: "refunded", "payment.refundId": financial.refund.refundId, "payment.refundedAt": new Date(), ...restoredReward,
     } });
     return { ...changed, financial, replay: financial.replay };
   };

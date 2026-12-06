@@ -1,10 +1,16 @@
 # Implementation status - final scope reconciliation, 23 October 2026
 
+## Care points booking redemption — 7 December 2026
+
+Local candidate for self-booked, scheduled independent online consultations priced above ₹100 in demo credits. With `CARE_BOOKING_REWARDS_ENABLED=true`, an eligible patient can apply one 1,000-point redemption for ₹100 off. The server quotes the gross fee, points discount and net demo payment. A slot hold reserves capacity only. Confirm debits points and demo credits in the same transaction. Eligible cancellation returns the exact net payment and restores the points once. Same-fee rescheduling carries the original discount forward.
+
+Keep booking rewards disabled until the paired AWS release receives its production review. Any real-money rollout also needs a funding and settlement policy. The next implementation phase extends hospital follow-up tracking with outcomes and closed-loop referrals.
+
 ## Personalized daily Care Courses and OPD follow-ups — 7 December 2026
 
 Local release candidate. Online and OPD clinicians can attach a 1–14 day movement, grounding or check-in course to the reviewed SOAP version. The patient sees it in Medi on their completed self-visit, with an optional timer and selected NHS or WHO media. Psychological treatment remains a clinician service. Medi links patients to psychiatry discovery and official support resources.
 
-Each patient can log one practice or rest day per India calendar day across assigned courses. Seven days earn 1,000 points, including a 300-point first completion bonus for the visit. Points are non-cash in this release. Booking redemption requires reservation, refund and reconciliation support before the proposed 1,000 points to ₹100 rate can be activated.
+Each patient can log one practice or rest day per India calendar day across assigned courses. Seven days earn 1,000 points, including a 300-point first completion bonus for the visit. See the demo booking redemption entry for the current checkout scope.
 
 Hospital doctors set an optional date when completing an OPD consultation. Their follow-up worklist lists the next 15 days of dates for completed visits in their assigned active departments. The SaaS sequence continues with completed or missed follow-up outcomes and closed-loop referrals, then wait-time and slot-utilization reporting, then partner-tested lab, imaging, claims and identity integrations.
 

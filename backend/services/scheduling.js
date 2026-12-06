@@ -18,6 +18,7 @@ import { patientKey, localServiceDate } from "./queueContext.js";
 import { moneyTransaction } from "./moneyTransaction.js";
 import { transferInSession, afterTransferCommit } from "./virtualLedger.js";
 import { refundAppointment } from "./appointmentRefund.js";
+import { bookingRewardPoints, getBookingRewardOffer, redeemBookingReward } from "./careBookingRewards.js";
 import { transitionVisit, afterVisitCommit } from "./visitTransitions.js";
 import { recordVisitEvent } from "./workflowEvents.js";
 import { sessionPlan, instant, withinChangePolicy } from "./schedulingPolicy.js";
@@ -205,12 +206,17 @@ const allocateToken = async (care, session) => {
   return sequence.seq;
 };
 export const confirmCareReservation = async (req, now = new Date()) => {
-  const id = requireRecordId(req.params.reservationId, "reservation"), identity = requestIdentity(req, "confirm", { reservationId: id });
+  const id = requireRecordId(req.params.reservationId, "reservation");
+  const rewardPoints = req.body?.rewardPoints;
+  if (rewardPoints !== undefined && rewardPoints !== bookingRewardPoints) throw accessError(400, "Choose the quoted points discount.");
+  const identity = requestIdentity(req, "confirm", { reservationId: id, ...(rewardPoints && { rewardPoints }) });
   await expireScheduleHolds(now);
   const result = await scheduleTransaction(async session => {
     const reservation = await ownedReservation(req, id, session), replay = await operationReplay(identity, session);
     if (replay) return { replay: true };
     if (reservation.state === "confirmed") {
+      const booked = await Appointment.findById(reservation.appointmentId).select("feeSnapshot.rewardPoints").session(session).lean();
+      if ((booked?.feeSnapshot?.rewardPoints || 0) !== (rewardPoints || 0)) throw accessError(409, "The reservation is already confirmed with different payment details.");
       if (reservation.tokenId && mongoose.connection?.readyState === 1) {
         const care = await CareSession.findById(reservation.session).session(session);
         if (care?.hospitalId) {
@@ -241,9 +247,11 @@ export const confirmCareReservation = async (req, now = new Date()) => {
     if (!bookingOpen(care, reservation, now)) throw accessError(409, "Session booking has closed");
     await lockPatientIdentity(reservation.user, reservation.familyMemberId, session);
     if (await Appointment.exists({ queueKey: care.queueKey, personKey: reservation.personKey, status: { $in: ["booking", "queued", "active", "refund_pending"] } }).session(session)) throw accessError(409, "This patient already has a booking in the session");
+    const reward = rewardPoints ? await redeemBookingReward(reservation, care, session) : null;
+    const payableMinor = reward?.payableMinor ?? reservation.feeMinor;
     let payment, financial;
-    if (reservation.feeMinor > 0) {
-      financial = await transferInSession({ senderId: reservation.user, senderRole: "user", receiverId: care.canonicalDoctorId, receiverRole: "doctor", amount: fromMinor(reservation.feeMinor),
+    if (payableMinor > 0) {
+      financial = await transferInSession({ senderId: reservation.user, senderRole: "user", receiverId: care.canonicalDoctorId, receiverRole: "doctor", amount: fromMinor(payableMinor),
         referenceId: `SCHEDULE-${reservation._id}`, description: "Demo scheduled consultation", metadata: { reservationId: id, demo: true } }, session);
       const txn = financial.transaction;
       payment = { provider: "wallet", orderId: txn.transactionId, paymentId: txn.transactionId, amount: fromMinor(txn.amountMinor), amountMinor: txn.amountMinor, currency: "INR", paidAt: txn.createdAt || now };
@@ -252,7 +260,8 @@ export const confirmCareReservation = async (req, now = new Date()) => {
     const [appointment] = await Appointment.create([{ _id: appointmentId, doctor: care.canonicalDoctorId, user: reservation.user, familyMemberId: reservation.familyMemberId,
       ...scheduleContext(care), personKey: reservation.personKey, status: "queued", revision: 1, roomId: crypto.randomUUID(), opdTokenId: tokenId,
       appointmentType: care.appointmentType, scheduleReservationId: reservation._id, scheduleSessionId: care._id, scheduledStart: reservation.startsAt, scheduledEnd: reservation.endsAt,
-      admissionState: "reserved", feeSnapshot: { amountMinor: reservation.feeMinor, currency: reservation.currency, demo: true }, ...(payment ? { payment } : {}) }], { session });
+      admissionState: "reserved", feeSnapshot: { amountMinor: reservation.feeMinor, currency: reservation.currency, demo: true,
+        ...(reward && { rewardPoints: reward.points, rewardDiscountMinor: reward.discountMinor }) }, ...(payment ? { payment } : {}) }], { session });
     let token;
     if (care.hospitalId) {
       const number = await allocateToken(care, session), user = await User.findById(reservation.user).session(session);
@@ -290,7 +299,12 @@ export const getReservation = async (req, id = req.params.reservationId, now = n
   const unavailable = await doctorUnavailable(care);
   const token = reservation.tokenId ? await Token.findById(reservation.tokenId).select("displayToken status arrivedAt revision").lean() : null;
   const expired = reservation.state === "held" && reservation.expiresAt <= now;
-  return { reservation: { _id: reservation._id, state: expired ? "expired" : reservation.state, revision: reservation.revision, familyMemberId: reservation.familyMemberId || null,
+  const rewardOffer = reservation.state === "held" && !expired && !unavailable ? await getBookingRewardOffer(reservation, care) : null;
+  const rewardRedemption = appointment?.feeSnapshot?.rewardPoints ? {
+    points: appointment.feeSnapshot.rewardPoints, discountMinor: appointment.feeSnapshot.rewardDiscountMinor,
+    payableMinor: appointment.payment.amountMinor, restored: Boolean(appointment.payment.rewardPointsRestoredAt),
+  } : null;
+  return { ...(rewardOffer && { rewardOffer }), ...(rewardRedemption && { rewardRedemption }), reservation: { _id: reservation._id, state: expired ? "expired" : reservation.state, revision: reservation.revision, familyMemberId: reservation.familyMemberId || null,
     slotId: reservation.slot, expiresAt: reservation.expiresAt, startsAt: reservation.startsAt, endsAt: reservation.endsAt, appointmentId: reservation.appointmentId, tokenId: reservation.tokenId,
     fee: { amountMinor: reservation.feeMinor, amount: fromMinor(reservation.feeMinor), currency: reservation.currency, demo: true } },
     session: sessionView(care), doctorUnavailable: unavailable, appointment: appointment ? { _id: appointment._id, status: appointment.status, admissionState: appointment.admissionState,

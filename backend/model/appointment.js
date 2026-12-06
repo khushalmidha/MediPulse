@@ -8,7 +8,7 @@ const appointmentSchema = new mongoose.Schema(
     scheduleReservationId: mongoose.Schema.Types.ObjectId, scheduleSessionId: mongoose.Schema.Types.ObjectId,
     scheduledStart: Date, scheduledEnd: Date, checkedInAt: Date,
     admissionState: { type: String, enum: ["reserved", "arrived"] },
-    feeSnapshot: { amountMinor: Number, currency: String, demo: Boolean },
+    feeSnapshot: { amountMinor: Number, currency: String, demo: Boolean, rewardPoints: Number, rewardDiscountMinor: Number },
     hospitalId: { type: mongoose.Schema.Types.ObjectId, ref: "Hospital" },
     queueKey: String, practiceKey: String, serviceDate: String, sessionId: String, timezone: String,
     personKey: String, revision: { type: Number, default: 0 },
@@ -135,6 +135,7 @@ const appointmentSchema = new mongoose.Schema(
     },
     payment: {
       nextRecoveryAt: Date,
+      rewardPointsRestoredAt: Date,
       refundState: { type: String, enum: ["processing", "completed"] },
       provider: {
         type: String,

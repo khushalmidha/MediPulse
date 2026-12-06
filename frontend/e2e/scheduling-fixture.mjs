@@ -18,6 +18,10 @@ const view = (record, state) => {
   const result = structuredClone(record);
   if (state.holdExpired && result.reservation.state === "held") result.reservation.state = "expired";
   if (state.reservationActive && result.appointment) { result.appointment.status = "active"; result.appointment.admissionState = "arrived"; if (result.token) result.token.status = "in_consultation"; }
+  if (state.scheduleRewards && !state.doctorAbsent && result.reservation.state === "held"
+    && !result.reservation.familyMemberId && result.session.appointmentType === "scheduled_online") {
+    result.rewardOffer = { points: 1000, discountMinor: 10000, payableMinor: result.reservation.fee.amountMinor - 10000 };
+  }
   result.doctorUnavailable = Boolean(state.doctorAbsent);
   result.cancellation = { allowed: ["held", "confirmed"].includes(result.reservation.state) && result.appointment?.status !== "active", fullDemoRefund: true };
   result.rescheduling = { allowed: result.reservation.state === "confirmed" && result.appointment?.admissionState === "reserved", sameDoctorPracticeAndFee: true };
@@ -68,10 +72,16 @@ export async function handleScheduling({ req, state, reply, doctor }) {
   const action = match?.[2]; if (!action) return respond({ message: "Action required" }, 400);
   if (action === "confirm") {
     state.scheduleConfirmKeys.push(key);
+    if (state.scheduleRewards) (state.scheduleRewardRequests ||= []).push(body);
     if (state.failConfirmation) return respond({ message: "Synthetic insufficient demo balance" }, 402);
     if (state.pendingConfirmation) return respond({ ...view(record, state), message: "Synthetic confirmation pending" }, 202);
     if (record.reservation.state !== "confirmed") {
       if (state.holdExpired) return respond({ message: "Hold expired" }, 409);
+      if (body.rewardPoints) {
+        const offer = view(record, state).rewardOffer;
+        if (body.rewardPoints !== offer?.points) return respond({ message: "Synthetic points unavailable" }, 409);
+        record.rewardRedemption = { ...offer, restored: false };
+      }
       record.reservation.state = "confirmed"; record.reservation.revision++; record.reservation.appointmentId = oid(400 + state.scheduleVisits.indexOf(record));
       record.appointment = { _id: record.reservation.appointmentId, status: "queued", admissionState: "reserved", revision: 1, payment: { paid: true, refundState: null } };
       if (record.session.hospitalId) { record.reservation.tokenId = oid(500 + state.scheduleVisits.indexOf(record)); record.token = { _id: record.reservation.tokenId, displayToken: "S001", status: "reserved", revision: 1 }; }
@@ -80,7 +90,7 @@ export async function handleScheduling({ req, state, reply, doctor }) {
   } else {
     const prior = state.scheduleActions.find(item => item.key === key && item.action === action);
     if (prior) return respond(view(record, state));
-    if (action === "cancel") { record.reservation.state = "cancelled"; record.reservation.revision++; if (record.appointment) { record.appointment.status = "cancelled"; record.appointment.payment.refundState = "completed"; } }
+    if (action === "cancel") { record.reservation.state = "cancelled"; record.reservation.revision++; if (record.appointment) { record.appointment.status = "cancelled"; record.appointment.payment.refundState = "completed"; } if (record.rewardRedemption) record.rewardRedemption.restored = true; }
     else if (action === "reschedule") {
       const care = sessions.find(item => item.slots.some(slot => slot._id === body.slotId)), slot = care?.slots.find(item => item._id === body.slotId);
       if (body.revision !== record.reservation.revision || !slot?.bookable || state.staleReschedule) return respond({ message: "Target slot changed; refresh availability" }, 409);

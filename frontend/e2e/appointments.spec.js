@@ -94,6 +94,36 @@ test("lost rescheduling acknowledgement is recovered through tracking without an
   await expect(page.getByText("Your visit change is confirmed.", { exact: true })).toBeVisible(); await page.reload({ waitUntil: "domcontentloaded" }); await expect(page.getByRole("heading", { name: "Your visit is confirmed" })).toBeVisible();
   expect((await state(request)).scheduleActions.filter(item => item.action === "reschedule")).toHaveLength(1); expect((await state(request)).schedulePayments).toBe(1);
 });
+test("care points quote survives interrupted confirmation and appears on the refund receipt", async ({ page, request }) => {
+  await patch(request, { scheduleRewards: true });
+  await hold(page);
+  const review = page.getByRole("dialog", { name: "Review your reservation" });
+  const offer = review.getByRole("checkbox", { name: "Use 1,000 care points for ₹100.00 off" });
+  await expect(offer).not.toBeChecked();
+  await offer.check();
+  await expect(review.getByText("₹400.00 demo credits", { exact: true })).toBeVisible();
+  expect((await state(request)).schedulePayments || 0).toBe(0);
+  await patch(request, { pendingConfirmation: true });
+  await review.getByRole("button", { name: "Confirm reservation", exact: true }).click();
+  await expect(page.getByText("Synthetic confirmation pending", { exact: true })).toBeVisible();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(offer).toBeChecked();
+  await expect(offer).toBeDisabled();
+  await patch(request, { pendingConfirmation: false });
+  await review.getByRole("button", { name: "Confirm reservation", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Your visit is confirmed" })).toBeVisible();
+  await expect(page.getByText("Care points discount (1,000 points)", { exact: true })).toBeVisible();
+  await expect(page.getByText("₹400.00", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel reservation", exact: true }).click();
+  const cancel = page.getByRole("dialog", { name: "Cancel this reservation?", exact: true });
+  await expect(cancel.getByText(/₹400.00 demo-credit payment and redeemed care points/)).toBeVisible();
+  await cancel.getByRole("button", { name: "Confirm cancellation", exact: true }).click();
+  await expect(page.getByText("1,000 care points restored.", { exact: true })).toBeVisible();
+  const result = await state(request);
+  expect(result.schedulePayments).toBe(1);
+  expect(result.scheduleConfirmKeys[0]).toBe(result.scheduleConfirmKeys[1]);
+  expect(result.scheduleRewardRequests).toEqual([{ rewardPoints: 1000 }, { rewardPoints: 1000 }]);
+});
 test("explicit cancellation reports the completed demo refund", async ({ page, request }) => {
   await confirm(page); await page.getByRole("button", { name: "Cancel reservation", exact: true }).click(); const dialog = page.getByRole("dialog", { name: "Cancel this reservation?", exact: true }); await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Confirm cancellation", exact: true }).click(); await expect(page.getByText("Demo-credit refund completed", { exact: true })).toBeVisible();

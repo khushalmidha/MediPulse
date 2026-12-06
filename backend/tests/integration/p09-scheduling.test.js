@@ -33,6 +33,7 @@ import Department from "../../model/department.js";
 import Appointment from "../../model/appointment.js";
 import Token from "../../model/opdToken.js";
 import Wallet from "../../model/wallet.js";
+import CareCourseProgress from "../../model/careCourseProgress.js";
 import Transaction from "../../model/virtualTransaction.js";
 const targets = localTestTargets(), uri = new URL(targets.mongo); uri.pathname = "/medipulse_test_p09_" + crypto.randomBytes(6).toString("hex");
 process.env.USE_REAL_REDIS = "false";
@@ -52,6 +53,12 @@ const create = extra => createCareSession(doctorReq(body(extra)));
 const hold = (slot, user = users[0], extra = {}, requestKey) => holdCareSlot(patientReq(user, { slotId: id(slot), ...extra }, null, requestKey));
 const confirm = (held, user = users[0], requestKey) => confirmCareReservation(patientReq(user, {}, held.reservation, requestKey));
 const balance = async user => (await Wallet.findOne({ userId: user._id })).balanceMinor;
+const points = async user => (await CareCourseProgress.findById(user._id)).points;
+const rewardSlot = async (amountMinor = 15000) => {
+  const care = await create();
+  await CareSession.updateOne({ _id: care._id }, { $set: { feeMinor: amountMinor } });
+  return (await slotsFor(care))[0];
+};
 const invoke = async (fn, req) => { let result; await fn(req, { status() { return this; }, json(value) { result = value; return this; } }); return result; };
 before(async () => {
   await mongoose.connect(uri.href, { autoIndex: false, autoCreate: false, serverSelectionTimeoutMS: 5000 });
@@ -148,6 +155,88 @@ test("cancel retries refund once and release capacity atomically", async () => {
   assert.ok(results.every(row => row.reservation.state === "cancelled")); assert.equal(await balance(users[0]), prior); assert.equal((await CareSlot.findById(slot._id)).occupied, 0);
   assert.equal((await Appointment.findById(confirmed.appointment._id)).payment.refundState, "completed");
 });
+test("care points discount and refund are atomic, including replays and flag disablement", async t => {
+  const previous = process.env.CARE_BOOKING_REWARDS_ENABLED;
+  process.env.CARE_BOOKING_REWARDS_ENABLED = "true";
+  t.after(() => { if (previous === undefined) delete process.env.CARE_BOOKING_REWARDS_ENABLED; else process.env.CARE_BOOKING_REWARDS_ENABLED = previous; });
+  const user = users[8];
+  await CareCourseProgress.create({ _id: user._id, points: 1200 });
+  const slot = await rewardSlot(), held = await hold(slot, user);
+  assert.deepEqual(held.rewardOffer, { points: 1000, discountMinor: 10000, payableMinor: 5000 });
+  assert.equal(await points(user), 1200);
+  const walletBefore = await balance(user), requestKey = key();
+  const confirmation = patientReq(user, { rewardPoints: 1000 }, held.reservation, requestKey);
+  await assert.rejects(confirmCareReservation(patientReq(users[0], confirmation.body, held.reservation)), { status: 404 });
+  await assert.rejects(confirmCareReservation({ ...confirmation, body: { rewardPoints: "1000" } }), { status: 400 });
+  const booked = await Promise.all(Array.from({ length: 4 }, () => confirmCareReservation(confirmation)));
+  const reservation = booked[0].reservation, appointmentId = booked[0].appointment._id;
+  assert.equal(new Set(booked.map(row => id(row.appointment))).size, 1);
+  assert.deepEqual(booked[0].rewardRedemption, { ...held.rewardOffer, restored: false });
+  const appointment = await Appointment.findById(appointmentId).lean();
+  assert.equal(appointment.feeSnapshot.amountMinor, 15000);
+  assert.equal(appointment.payment.amountMinor, 5000);
+  assert.equal(await Transaction.countDocuments({ referenceId: "SCHEDULE-" + id(reservation) }), 1);
+  assert.equal(await balance(user), walletBefore - 5000);
+  assert.equal(await points(user), 200);
+  await assert.rejects(confirm(held, user, requestKey), { status: 409 });
+  await assert.rejects(confirm(held, user), { status: 409 });
+  process.env.CARE_BOOKING_REWARDS_ENABLED = "false";
+  assert.equal((await confirmCareReservation(confirmation)).replay, true);
+  const cancel = () => cancelCareReservation(patientReq(user, {}, reservation));
+  const refunded = await Promise.all([cancel(), cancel(), refundAppointment({ appointmentId })]);
+  assert.equal(refunded[0].rewardRedemption.restored, true);
+  assert.equal(refunded[1].rewardRedemption.restored, true);
+  assert.equal(await points(user), 1200);
+  assert.equal(await balance(user), walletBefore);
+  assert.equal(await Transaction.countDocuments({ type: "REFUND", relatedTransactionId: appointment.payment.paymentId }), 1);
+  assert.equal((await Transaction.findOne({ transactionId: appointment.payment.paymentId })).refundedMinor, 5000);
+  assert.equal((await CareSlot.findById(slot._id)).occupied, 0);
+});
+
+test("failed and competing reward bookings never consume extra points", async t => {
+  const previous = process.env.CARE_BOOKING_REWARDS_ENABLED;
+  process.env.CARE_BOOKING_REWARDS_ENABLED = "true";
+  t.after(() => { if (previous === undefined) delete process.env.CARE_BOOKING_REWARDS_ENABLED; else process.env.CARE_BOOKING_REWARDS_ENABLED = previous; });
+  const user = users[9], walletBefore = await balance(user);
+  await CareCourseProgress.create({ _id: user._id, points: 1000 });
+  const holds = [];
+  for (let index = 0; index < 2; index++) holds.push(await hold(await rewardSlot(), user));
+  const [first, second] = holds.map(visit => patientReq(user, { rewardPoints: 1000 }, visit.reservation));
+  assert.ok(holds.every(visit => visit.rewardOffer?.payableMinor === 5000));
+  const original = Appointment.create;
+  Appointment.create = async () => { throw Object.assign(new Error("Synthetic failure after wallet and points debit"), { status: 503 }); };
+  try { await assert.rejects(confirmCareReservation(first), { status: 503 }); } finally { Appointment.create = original; }
+  assert.equal(await balance(user), walletBefore);
+  assert.equal(await points(user), 1000);
+  assert.equal((await getReservation(first)).reservation.state, "held");
+  const results = await Promise.allSettled([confirmCareReservation(first), confirmCareReservation(second)]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(results.find(result => result.status === "rejected").reason.status, 409);
+  assert.equal(await points(user), 0);
+  assert.equal(await balance(user), walletBefore - 5000);
+});
+
+test("points are unavailable for family, low-fee or expired holds and when sales are off", async t => {
+  const previous = process.env.CARE_BOOKING_REWARDS_ENABLED;
+  process.env.CARE_BOOKING_REWARDS_ENABLED = "true";
+  t.after(() => { if (previous === undefined) delete process.env.CARE_BOOKING_REWARDS_ENABLED; else process.env.CARE_BOOKING_REWARDS_ENABLED = previous; });
+  const user = users[7];
+  await CareCourseProgress.create({ _id: user._id, points: 1000 });
+  const family = await hold(await rewardSlot(), user, { familyMemberId: id(user.familyMembers[0]) });
+  const low = await hold(await rewardSlot(10000), user);
+  assert.equal(family.rewardOffer, undefined);
+  assert.equal(low.rewardOffer, undefined);
+  for (const visit of [family, low]) await assert.rejects(confirmCareReservation(patientReq(user, { rewardPoints: 1000 }, visit.reservation)), { status: 409 });
+  const held = await hold(await rewardSlot(), user);
+  const confirmReq = patientReq(user, { rewardPoints: 1000 }, held.reservation);
+  process.env.CARE_BOOKING_REWARDS_ENABLED = "false";
+  assert.equal((await getReservation(confirmReq)).rewardOffer, undefined);
+  await assert.rejects(confirmCareReservation(confirmReq), { status: 409 });
+  process.env.CARE_BOOKING_REWARDS_ENABLED = "true";
+  await assert.rejects(confirmCareReservation(confirmReq, new Date(new Date(held.reservation.expiresAt).getTime() + 1)), { status: 409 });
+  assert.equal(await points(user), 1000);
+});
+
 test("competing reschedules preserve source bookings when target capacity loses", async () => {
   const care = await create(), slots = await slotsFor(care);
   const first = await confirm(await hold(slots[0], users[0]), users[0]), second = await confirm(await hold(slots[1], users[1]), users[1]);

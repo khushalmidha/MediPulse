@@ -2425,7 +2425,12 @@
         "Antigravity Gemini 4 Hydrogen High"
       ],
       "reference": "docs/WORK_LOG.md",
-      "next": "Review the paired release. Validate atomic booking redemption with quote, debit, compensation and refunds before activating 1,000 points to ₹100. Then extend the OPD worklist with outcomes and closed-loop referrals."
+      "bookingRedemption": {
+        "status": "local_candidate_pending_reviewed_release",
+        "scope": "Opt-in 1,000-point discount of ₹100 in demo credits for eligible self-booked scheduled independent online appointments. Confirmation and cancellation reconcile net wallet payment and points atomically.",
+        "flag": "CARE_BOOKING_REWARDS_ENABLED"
+      },
+      "next": "Review the paired release. Extend the OPD worklist with outcomes and closed-loop referrals. Real-money redemption requires funding and settlement acceptance."
     },
     "doctorReels": {
       "careMediaCandidate": {
