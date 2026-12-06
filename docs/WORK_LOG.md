@@ -1,5 +1,17 @@
 # MediPulse work log
 
+## Personalized daily Care Courses and OPD follow-ups — 7 December 2026
+
+Astra Medium reviewed clinical boundaries, the booking and refund path, and hospital SaaS priorities. Antigravity Gemini 4 Hydrogen High reviewed synthetic UI source. Applied mobile wrapping, details controls that keep their state while editing, and keyboard focus after adding or removing a course or day. No patient records were sent to either reviewer.
+
+Personalization comes from clinician-authored instructions and selected public resources bound to the reviewed SOAP version. The first version supports activity guidance, grounding and rest, an in-app timer and links to NHS and WHO media. Psychological support links lead to licensed care and official support. Future clinician draft assistance needs synthetic-case evaluation and consent controls. Personalized generated video needs movement fidelity and qualified approval of the exact media before patient use. [WHO AI governance](https://www.who.int/publications/i/item/9789240084759) · [NICE depression guidance](https://www.nice.org.uk/guidance/NG222/chapter/recommendations)
+
+The patient-owned, transactional points ledger records one check-in per India calendar day; retries for the same day cannot duplicate awards. Rest counts so rewards do not pressure patients to exercise against instructions. Eligible seven-day courses award 100 per day and 300 once per visit on completion. The booking phase needs a server quote with gross fee, redeemed points, discount and net paid, atomic debit with booking, and an idempotent compensation path for cancellation, failures and refunds. A real booking discount remains pending that acceptance.
+
+Implemented the first SaaS priority in Doctor OPD Console. Assigned doctors can record a follow-up date at completion and view upcoming dates for completed visits from their active departments. The worklist returns the patient's display name, token and date with no clinical notes. Next, capture outcomes and acknowledgements for closed-loop referrals, then aggregate wait times and slot use for hospital admins. Add LIS, imaging, claims or SSO integrations after verified partner workflow and data contracts.
+
+Verification passed on isolated fixtures. The frontend production build and targeted ESLint passed, all 62 UI unit tests passed, and two Playwright mobile checks passed. The course integration covers approved revision and owner access, transactional double submissions, rest, seven days and exact completion points. OPD integration covers completion date validation and role, department and hospital scoping.
+
 ## Paired AWS release recovery - 6 December 2026
 
 AWS Systems Manager started the reviewed e2a642d release. The follow-up state reported a failed release and retained the healthy frontend and backend. The visible console excerpt cut off the detailed failure. Reproduced a specific defect in the updater under its 0077 umask. The production Docker user's isolated test container could not read bind-mounted checkout files, and Docker COPY preserves the source file modes. The updater now normalizes only tracked backend and frontend build inputs within the private checkout. Verified non-root access and preservation of the private checkout and an untracked fixture in Linux Docker. All 10 updater tests passed. The revised owner command reports the final result and includes the end of the build log on failure.

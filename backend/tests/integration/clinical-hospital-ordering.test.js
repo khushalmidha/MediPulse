@@ -22,6 +22,35 @@ import labRouter from "../../routes/lab.js";
 import pharmacyRouter from "../../routes/pharmacy.js";
 import { releaseLabResults } from "../../services/labService.js";
 import { closeRedis } from "../../services/redis.js";
+import { queueContext } from "../../services/queueContext.js";
+
+
+test("completed OPD follow-ups stay in the assigned doctor's active hospital departments", async () => {
+  const sessionPath = "/api/opd/me/follow-ups";
+  const due = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const token = await createVisitToken();
+  await OpdToken.updateOne({ _id: token._id }, queueContext({ hospital: { _id: hospitalId, settings: { timezone: "UTC" } }, doctorId }));
+  const complete = `/api/opd/tokens/${token._id}/complete`;
+  assert.equal((await http(complete, "doctor", { revision: 0, notes: "Synthetic notes", followUpDate: "2027-02-30" }, "PATCH")).status, 400);
+  const completed = await http(complete, "doctor", { revision: 0, notes: "Synthetic notes", followUpDate: due }, "PATCH");
+  assert.equal(completed.status, 200, completed.body.message);
+  const moved = await createVisitToken({ status: "completed" });
+  const stillActive = await createVisitToken();
+  const future = await createVisitToken({ status: "completed" });
+  const foreign = await createVisitToken({ status: "completed" });
+  await Promise.all([
+    OpdToken.updateOne({ _id: moved._id }, { departmentId: emptyDeptId, followUpDate: new Date(due) }),
+    OpdToken.updateOne({ _id: stillActive._id }, { followUpDate: new Date(due) }),
+    OpdToken.updateOne({ _id: future._id }, { followUpDate: new Date(Date.now() + 31 * 86400000) }),
+    OpdToken.updateOne({ _id: foreign._id }, { hospitalId: foreignHospitalId, followUpDate: new Date(due) }),
+  ]);
+  const list = await http(sessionPath, "doctor");
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body, { items: [{ id: String(token._id), token: "T101", name: "Family Patient", date: due }], truncated: false });
+  assert.deepEqual((await http(sessionPath, "otherDoctor")).body.items, []);
+  assert.equal((await http(sessionPath, "nurse")).status, 403);
+  assert.equal((await http(sessionPath)).status, 401);
+});
 
 const uri = new URL(localTestTargets().mongo);
 uri.pathname = "/medipulse_test_clinical_hospital_ordering_" + crypto.randomBytes(6).toString("hex");

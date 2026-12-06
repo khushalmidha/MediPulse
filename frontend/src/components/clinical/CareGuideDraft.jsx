@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { Button, Field } from "../ui";
 import { ExerciseIllustration } from "../patient/CareGuideSections";
 import { careGuideSections, exerciseIllustrations } from "../../utils/careGuide";
+import CareCourseDraft from "./CareCourseDraft";
 
 export default function CareGuideDraft({ value, onChange, onCancel, soap, disabled }) {
   const editing = value !== null;
@@ -38,6 +39,7 @@ export default function CareGuideDraft({ value, onChange, onCancel, soap, disabl
     </Field>
     <ExerciseIllustration id={value.illustration} />
     {value.illustration && !value.movement?.trim() && <p role="status">Write movement instructions to include this illustration.</p>}
+    <CareCourseDraft course={value.course} onChange={course => onChange({ ...value, course })} disabled={disabled} />
     <Button variant="secondary" disabled={disabled} onClick={onCancel}>Cancel Care Guide edit</Button>
   </div>;
 }

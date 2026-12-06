@@ -130,7 +130,15 @@ const mutateToken = async (req, res, action) => {
   }
   if (action === "complete") {
     fields.consultationNotes = String(req.body.notes || "").trim(); fields.diagnosis = String(req.body.diagnosis || "").trim();
-    if (req.body.followUpDate) { const date = new Date(req.body.followUpDate); if (Number.isNaN(date.getTime())) throw accessError(400, "Invalid follow-up date"); fields.followUpDate = date; }
+    if (req.body.followUpDate) {
+      const value = req.body.followUpDate;
+      const date = new Date(value);
+      if (typeof value !== "string" || Number.isNaN(date.getTime())
+        || (/^\d{4}-\d{2}-\d{2}$/.test(value) && date.toISOString().slice(0, 10) !== value)) {
+        throw accessError(400, "Invalid follow-up date");
+      }
+      fields.followUpDate = date;
+    }
   }
   const changed = await transitionVisit({
     tokenId: token._id,
@@ -161,6 +169,26 @@ const startConsultation = (req, res) => mutateToken(req, res, "start");
 const completeConsultation = (req, res) => mutateToken(req, res, "complete");
 const markNoShow = (req, res) => mutateToken(req, res, "no_show");
 const checkIn = (req, res) => mutateToken(req, res, "check_in");
+export const getMyFollowUps = async (req, res) => {
+  const { id: doctorId, hospitalId, departmentIds } = req.staff;
+  const hospital = await Hospital.findOne({ _id: hospitalId, status: "active" }).select("settings.timezone").lean();
+  if (!hospital) throw accessError(403, "Hospital access is unavailable");
+  const departments = await Department.distinct("_id", { _id: { $in: departmentIds || [] }, hospitalId, status: "active" });
+  const today = localServiceDate(new Date(), hospital.settings?.timezone);
+  const start = new Date(`${today}T00:00:00Z`);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 15);
+  const limit = 30;
+  const rows = await OpdToken.find({
+    hospitalId, doctorId, departmentId: { $in: departments }, status: "completed",
+    followUpDate: { $gte: start, $lt: end },
+  }).sort({ followUpDate: 1, _id: 1 }).limit(limit + 1).select("displayToken patientInfo.name followUpDate").lean();
+  res.set("Cache-Control", "private, no-store").json({
+    items: rows.slice(0, limit).map(row => ({ id: row._id, token: row.displayToken, name: row.patientInfo?.name, date: row.followUpDate.toISOString().slice(0, 10) })),
+    truncated: rows.length > limit,
+  });
+};
+
 const getMyActiveToken = async (req, res) => {
   if (req.auth?.role !== "user") throw accessError(403, "Patient account required");
   const hospital = await Hospital.findById(req.params.hospitalId);

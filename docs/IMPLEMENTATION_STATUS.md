@@ -1,5 +1,15 @@
 # Implementation status - final scope reconciliation, 23 October 2026
 
+## Personalized daily Care Courses and OPD follow-ups — 7 December 2026
+
+Local release candidate. Online and OPD clinicians can attach a 1–14 day movement, grounding or check-in course to the reviewed SOAP version. The patient sees it in Medi on their completed self-visit, with an optional timer and selected NHS or WHO media. Psychological treatment remains a clinician service. Medi links patients to psychiatry discovery and official support resources.
+
+Each patient can log one practice or rest day per India calendar day across assigned courses. Seven days earn 1,000 points, including a 300-point first completion bonus for the visit. Points are non-cash in this release. Booking redemption requires reservation, refund and reconciliation support before the proposed 1,000 points to ₹100 rate can be activated.
+
+Hospital doctors set an optional date when completing an OPD consultation. Their follow-up worklist lists the next 15 days of dates for completed visits in their assigned active departments. The SaaS sequence continues with completed or missed follow-up outcomes and closed-loop referrals, then wait-time and slot-utilization reporting, then partner-tested lab, imaging, claims and identity integrations.
+
+The AWS updater holds this paired release for review because it adds a progress collection. The candidate creates no custom MongoDB indexes and requires no migration of existing visit records. See the 7 December entry in WORK_LOG.md for acceptance evidence.
+
 ## Clinician-reviewed personal Care Guide — 5 December 2026
 
 Online and OPD doctors can use the current SOAP assessment as a starting point, then author and approve the exact patient-facing symptom, nutrition, exercise and home-care plan. Medi shows the approved plan and selected exercise illustrations on completed self-visits. The guide supports local speech playback. Patient-specific automated generation requires a separate clinical evaluation before real patient data can be used. The paired release is pending on AWS.

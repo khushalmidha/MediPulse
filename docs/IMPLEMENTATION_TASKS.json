@@ -2412,6 +2412,21 @@
     }
   },
   "featureTracks": {
+    "careCoursesAndOpdFollowUps": {
+      "status": "local_candidate_pending_reviewed_release",
+      "date": "2026-12-07",
+      "scope": [
+        "Version-bound 1–14 day personal Care Courses on completed patient self-visits",
+        "Practice and rest check-ins, optional timer, curated external media and transactional non-cash points",
+        "Assigned-doctor OPD follow-up date and upcoming worklist"
+      ],
+      "review": [
+        "Astra Medium",
+        "Antigravity Gemini 4 Hydrogen High"
+      ],
+      "reference": "docs/WORK_LOG.md",
+      "next": "Review the paired release. Validate atomic booking redemption with quote, debit, compensation and refunds before activating 1,000 points to ₹100. Then extend the OPD worklist with outcomes and closed-loop referrals."
+    },
     "doctorReels": {
       "careMediaCandidate": {
         "date": "2026-12-04",

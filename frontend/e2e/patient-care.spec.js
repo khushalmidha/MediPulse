@@ -44,6 +44,47 @@ test("Medi shows an approved self-visit plan only after the patient selects it",
   await expect(guide.getByText("Synthetic reviewed care plan")).toHaveCount(0);
 });
 
+
+test("approved daily course supports an accessible timer and mobile rest check-in", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  const visit = { id: visitId, type: "appointment", status: "completed", title: "Synthetic course visit", date: "2026-10-22T10:00:00Z" };
+  const course = {
+    title: "Long".repeat(25),
+    sessions: [
+      { title: "Movement".repeat(12), activity: "movement", minutes: 5, instructions: "Follow the reviewed instructions.", resource: "chair-pilates" },
+      { title: "Synthetic rest day", activity: "check-in", minutes: 5, instructions: "Follow the next reviewed session." },
+    ],
+  };
+  await page.route(browserApi + "/api/patients/me/health-timeline", route => route.fulfill({ json: { items: [{
+    ...visit, clinicalSummary: { approvedAt: visit.date, version: 2, careGuide: { course } },
+  }] } }));
+  const path = browserApi + "/api/patients/me/care-courses/appointment/" + visitId;
+  let saved = false;
+  const progress = () => ({
+    points: saved ? 100 : 0, nextDay: saved ? 2 : 1, canCheckIn: !saved, timeZone: "Asia/Kolkata",
+    checkIns: saved ? [{ day: 1, outcome: "rested", date: "2026-12-07" }] : [],
+  });
+  await page.route(path + "?version=2", route => route.fulfill({ json: progress() }));
+  await page.route(path + "/check-ins", route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 2, day: 1, outcome: "rested" });
+    saved = true;
+    return route.fulfill({ json: progress() });
+  });
+  await open(page, "/health-records");
+  await page.getByLabel("Choose a visit").selectOption(visitId);
+  const plan = page.getByRole("region", { name: "Daily care course" });
+  await expect(plan.getByRole("link", { name: "NHS chair-based Pilates on YouTube" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=r0jxM7oo0Xg");
+  await plan.getByText("Course schedule").click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await button(page, "Start timer").click();
+  await expect(button(page, "Pause timer")).toBeVisible();
+  await button(page, "Pause timer").click();
+  await button(page, "Log a rest day").click();
+  await expect(plan.getByText(/1 of 2 days checked in · 100 points/)).toBeVisible();
+  await expect(plan.getByText(/Rest logged/)).toBeVisible();
+  await expect(plan.getByText(/next check-in opens tomorrow/)).toBeVisible();
+});
+
 test("initial outages are recoverable and successful empty records are distinct", async ({ page, request }) => {
   await patch(request, { failHospitalSearch: true }); await open(page, "/hospitals"); await expect(button(page, "Retry hospitals")).toBeVisible(); await expect(heading(page, "No hospitals match this search")).toHaveCount(0);
   await patch(request, { failHospitalSearch: false }); await button(page, "Retry hospitals").click(); await expect(heading(page, "Fixture Hospital")).toBeVisible();

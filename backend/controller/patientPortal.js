@@ -8,6 +8,8 @@ import EncounterJourney from "../model/encounterJourney.js";
 import { patientClinicalView } from "../services/clinicalOrderAccess.js";
 import { familyViews, addPatientFamily, archivePatientFamily } from "../services/familyProfiles.js";
 import { notesHash } from "../services/clinicalWrites.js";
+import { accessError, requireRecordId } from "../services/hospitalAccess.js";
+import { getCareCourseProgress, recordCareCourseCheckIn } from "../services/careCourseProgress.js";
 
 function approvedClinicalSummary(note, sourceNotes) {
   if (!note?.clinicianApproved || note.isDraft !== false || !note.approvedAt || !note.approvedBy
@@ -16,6 +18,39 @@ function approvedClinicalSummary(note, sourceNotes) {
     subjective: note.subjective, objective: note.objective, assessment: note.assessment,
     plan: note.plan, careGuide: note.careGuide || undefined, version: note.version, approvedAt: note.approvedAt,
   };
+}
+
+export async function patientCareCourse(req, res) {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    if (req.auth?.role !== "user") throw accessError(403, "Patient account required");
+    const id = requireRecordId(req.params.id, "visit");
+    const type = req.params.type;
+    if (!["appointment", "opd_token"].includes(type)) throw accessError(400, "Invalid visit type");
+    const online = type === "appointment";
+    const queryVersion = req.query.version;
+    const expectedVersion = req.method === "GET"
+      ? (typeof queryVersion === "string" && /^[1-9]\d*$/.test(queryVersion) ? Number(queryVersion) : null)
+      : req.body?.version;
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw accessError(400, "Choose the current course version.");
+    const ownerField = online ? "user" : "patientId";
+    const noteField = online ? "doctorNotes" : "consultationNotes";
+    const Model = online ? Appointment : OpdToken;
+    const loadCourse = async session => {
+      const row = await Model.findOne({ _id: id, [ownerField]: req.auth.id, status: "completed", familyMemberId: null })
+        .select("+soapNote.careGuide").session(session || null).lean();
+      const current = row && approvedClinicalSummary(row.soapNote, row[noteField]);
+      if (!current?.careGuide?.course?.sessions?.length) throw accessError(404, "An approved course is unavailable.");
+      if (current.version !== expectedVersion) throw accessError(409, "This course has changed. Refresh your Health Records.");
+      return { key: `${type}:${id.toLowerCase()}`, version: current.version, length: current.careGuide.course.sessions.length };
+    };
+    const progress = req.method === "GET"
+      ? await getCareCourseProgress(req.auth.id, loadCourse)
+      : await recordCareCourseCheckIn(req.auth.id, loadCourse, req.body);
+    return res.json(progress);
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.status ? error.message : "Course progress is temporarily unavailable." });
+  }
 }
 
 const mapOpdToken = (token) => ({

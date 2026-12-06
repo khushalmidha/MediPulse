@@ -76,6 +76,7 @@ export function ActiveConsultation({ visit, hospital, disabled, refresh, onDirty
   }, [visit.revision, visit.soapNote]);
 
   const [confirm, setConfirm] = useState(false), [aiPrompt, setAiPrompt] = useState("Suggest focused consultation questions and red flags"), [suggestion, setSuggestion] = useState(""), [contextBrief, setContextBrief] = useState(null);
+  const [followUpDate, setFollowUpDate] = useState("");
   const task = useFormTask(), dirty = notes !== saved;
 
   const clinicalLoad = useRef({sequence:0,controller:null});
@@ -130,7 +131,7 @@ export function ActiveConsultation({ visit, hospital, disabled, refresh, onDirty
   };
   const finish = () => task.run(async signal => {
     if (hospital) {
-      return send("patch", "complete", { notes, revision: writeRevision.current }, signal);
+      return send("patch", "complete", { notes, revision: writeRevision.current, ...(followUpDate && { followUpDate }) }, signal);
     }
     if (dirty) acceptedNotes(await send("patch", "notes", { doctorNotes: notes, revision: writeRevision.current }, signal));
     return send("post", "end", { revision: writeRevision.current }, signal);
@@ -150,7 +151,16 @@ export function ActiveConsultation({ visit, hospital, disabled, refresh, onDirty
   const approveSoap = () => task.run(signal => send("post", "soap-note/approve", {
     revision: writeRevision.current,
     noteVersion: soap.version,
-    ...(guideDraft && { careGuide: guideDraft, careGuideReviewed: reviewed }),
+    ...(guideDraft && {
+      careGuide: {
+        ...guideDraft,
+        ...(guideDraft.course && { course: {
+          title: guideDraft.course.title,
+          sessions: guideDraft.course.sessions.map(({ title, activity, minutes, instructions, resource }) => ({ title, activity, minutes, instructions, resource })),
+        } }),
+      },
+      careGuideReviewed: reviewed,
+    }),
   }, signal), result => {
     setGuideDraft(null);
     writeRevision.current = result.data.revision; setSoap(result.data.soapNote); soapSignature.current = JSON.stringify(result.data.soapNote); setReviewed(false); refresh(); task.setFeedback({ tone: "info", message: "Clinician review recorded for this SOAP version." });
@@ -406,5 +416,5 @@ export function ActiveConsultation({ visit, hospital, disabled, refresh, onDirty
 
     <aside className="mp-stack"><h3>Pre-visit draft</h3>{contextBrief || visit.aiTriage?.patientBrief || visit.patientBrief ? <DraftBrief brief={contextBrief || visit.aiTriage?.patientBrief || visit.patientBrief} /> : <p>No pre-visit draft submitted. Continue with your own assessment.</p>}{visit.vitals?.recordedAt && <div className="mp-clinical-vitals"><h3>Recorded vitals</h3><dl>{[["Blood pressure", visit.vitals.bp], ["Temperature", visit.vitals.temperature], ["Pulse", visit.vitals.pulse], ["SpO2", visit.vitals.oxygenSat], ["Weight", visit.vitals.weight]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "Not recorded"}</dd></div>)}</dl></div>}<details className="mp-clinical-copilot"><summary>Optional clinician assistant</summary><p>Generated text is an unconfirmed draft. Care can continue without this assistant.</p><Field as="textarea" label="Assistant prompt" value={aiPrompt} onChange={event => setAiPrompt(event.target.value)} maxLength={2000} disabled={task.busy} /><Button variant="secondary" onClick={ask} disabled={blocked || !aiPrompt.trim()}>Ask Co-Pilot</Button>{suggestion && <div className="mp-clinical-suggestion"><StatusBadge tone="warning">Draft — clinician review needed</StatusBadge><p>{suggestion}</p></div>}</details></aside></div>
 
-    <Dialog open={confirm} title="Complete this consultation?" onClose={() => { if (!task.busy) setConfirm(false); }}><p>Confirm completion for <strong>{clinicalPatientName(visit)}</strong>. {hospital ? "The current clinician notes will be saved with this transition." : "Unsaved clinician notes will be saved before completion."} The server checks the visit’s current revision.</p><Feedback feedback={task.feedback} /><div className="mp-actions"><Button variant="secondary" onClick={() => setConfirm(false)} disabled={task.busy} data-autofocus>Keep consultation open</Button><Button onClick={finish} disabled={blocked}>{task.busy ? "Recording..." : "Confirm completion"}</Button></div></Dialog></Card>;
+    <Dialog open={confirm} title="Complete this consultation?" onClose={() => { if (!task.busy) setConfirm(false); }}><p>Confirm completion for <strong>{clinicalPatientName(visit)}</strong>. {hospital ? "The current clinician notes will be saved with this transition." : "Unsaved clinician notes will be saved before completion."} The server checks the visit’s current revision.</p>{hospital && <Field label="Follow-up date (optional)" type="date" value={followUpDate} onChange={event => setFollowUpDate(event.target.value)} disabled={task.busy} />}<Feedback feedback={task.feedback} /><div className="mp-actions"><Button variant="secondary" onClick={() => setConfirm(false)} disabled={task.busy} data-autofocus>Keep consultation open</Button><Button onClick={finish} disabled={blocked}>{task.busy ? "Recording..." : "Confirm completion"}</Button></div></Dialog></Card>;
 }

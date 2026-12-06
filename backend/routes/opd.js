@@ -4,6 +4,7 @@ import {
   checkIn,
   getDoctorQueue,
   getMyActiveToken,
+  getMyFollowUps,
   issueToken,
   markNoShow,
   recordVitals,
@@ -32,6 +33,7 @@ const asyncRoute = (handler) => async (req, res, next) => {
   }
 };
 
+opdRouter.get("/me/follow-ups", validateStaff, requireRole("DOCTOR"), asyncRoute(getMyFollowUps));
 opdRouter.get("/:hospitalId/service-departments", validateStaff, asyncRoute(getServiceDepartments));
 opdRouter.post("/:hospitalId/:departmentId/book", userValidation, asyncRoute(issueToken));
 opdRouter.post("/:hospitalId/:departmentId/token", validateStaff, requireRole("RECEPTIONIST", "HOSPITAL_ADMIN", "NURSE"), asyncRoute(issueToken));

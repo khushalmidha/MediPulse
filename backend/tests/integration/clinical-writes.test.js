@@ -21,6 +21,7 @@ import HospitalStaff from "../../model/hospitalStaff.js";
 import { queueContext, patientKey } from "../../services/queueContext.js";
 import { applyDurableSchema } from "../../services/durableSchema.js";
 import { getRedis, closeRedis } from "../../services/redis.js";
+import { recordCareCourseCheckIn } from "../../services/careCourseProgress.js";
 import { commitClinicalEdit } from "../../services/clinicalWrites.js";
 // Mount the same path declared by the actual server, rather than a fixture-only alias.
 const serverSource=readFileSync(new URL("../../index.js",import.meta.url),"utf8");
@@ -99,6 +100,59 @@ test("only the assigned doctor can approve the exact Care Guide, and it stays pr
  assert.equal((await http(path(row, "end"), { revision: 2 })).status, 200);
  const completed = await http("/api/patients/me/health-timeline", undefined, "patient", "GET");
  assert.deepEqual(completed.body.items.find(item => item.id === String(row._id)).clinicalSummary.careGuide, body.careGuide);
+});
+
+
+test("daily course approval protects visits and awards exactly 1,000 points across seven days", async () => {
+ const row = await visit();
+ const coursePath = `/api/patients/me/care-courses/appointment/${row._id}`;
+ const course = {
+   title: "Synthetic weekly course",
+   sessions: Array.from({ length: 7 }, (_, index) => ({
+     title: `Fixture day ${index + 1}`, activity: "movement", minutes: 5,
+     instructions: "Synthetic instructions", resource: "chair-pilates",
+   })),
+ };
+ const generated = await http(`${copilotMount}/${row._id}/generate-soap`, { revision: 0, doctorNotes: "Synthetic course source" });
+ assert.equal(generated.status, 200);
+ const approve = path(row, "soap-note/approve");
+ const review = { revision: 1, noteVersion: 1, careGuideReviewed: true, careGuide: { course } };
+ const unlisted = { ...course, sessions: [{ ...course.sessions[0], resource: "https://example.invalid/video" }] };
+ assert.equal((await http(approve, { ...review, careGuide: { course: unlisted } })).status, 400);
+ const approved = await http(approve, review);
+ assert.equal(approved.status, 200);
+ assert.deepEqual(approved.body.soapNote.careGuide.course, course);
+ assert.equal((await http(coursePath + "?version=2", undefined, "patient", "GET")).status, 404);
+ assert.equal((await http(path(row, "end"), { revision: 2 })).status, 200);
+ assert.equal((await http(coursePath + "?version=2", undefined, "foreign", "GET")).status, 403);
+ assert.equal((await http(coursePath + "?version=1", undefined, "patient", "GET")).status, 409);
+ const available = await http(coursePath + "?version=2", undefined, "patient", "GET");
+ assert.deepEqual(available, { status: 200, body: { points: 0, checkIns: [], nextDay: 1, canCheckIn: true, timeZone: "Asia/Kolkata" } });
+ const checkIn = { version: 2, day: 1, outcome: "rested" };
+ assert.equal((await http(coursePath + "/check-ins", { ...checkIn, version: "2" }, "patient")).status, 400);
+ assert.equal((await http(coursePath + "/check-ins", { ...checkIn, day: 2 }, "patient")).status, 409);
+ const retried = await Promise.all(Array.from({ length: 2 }, () => http(coursePath + "/check-ins", checkIn, "patient")));
+ for (const result of retried) {
+   assert.equal(result.status, 200);
+   assert.equal(result.body.points, 100);
+   assert.equal(result.body.checkIns[0].outcome, "rested");
+   assert.equal(result.body.canCheckIn, false);
+ }
+ assert.equal((await http(coursePath + "/check-ins", { ...checkIn, day: 2 }, "patient")).status, 409);
+ const load = async () => ({ key: `appointment:${row._id}`, version: 2, length: 7 });
+ const other = async () => ({ key: "appointment:other", version: 2, length: 7 });
+ const today = new Date(retried[0].body.checkIns[0].date + "T12:00:00Z");
+ await assert.rejects(recordCareCourseCheckIn(patient._id, other, { day: 1, outcome: "practiced" }, today), { status: 409 });
+ const lastDay = new Date(today);
+ for (let day = 2; day <= 7; day++) {
+   lastDay.setUTCDate(lastDay.getUTCDate() + 1);
+   const result = await recordCareCourseCheckIn(patient._id, load, { day, outcome: "practiced" }, lastDay);
+   assert.equal(result.points, day === 7 ? 1000 : day * 100);
+ }
+ const completed = await recordCareCourseCheckIn(patient._id, load, { day: 7, outcome: "practiced" }, lastDay);
+ assert.equal(completed.points, 1000);
+ assert.equal(completed.nextDay, null);
+ assert.equal(completed.canCheckIn, false);
 });
 
 test("legacy reviewed SOAP stays preserved without bypassing versioned approval",async()=>{

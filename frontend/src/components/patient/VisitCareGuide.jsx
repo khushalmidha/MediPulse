@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { HeartHandshake, Volume2 } from "lucide-react";
 import { Button, Card, Field } from "../ui";
 import CareGuideSections from "./CareGuideSections";
+import VisitCareCourse from "./VisitCareCourse";
 import { careGuideSections } from "../../utils/careGuide";
 
-export default function VisitCareGuide({ records }) {
+export default function VisitCareGuide({ records, owner }) {
   const [visitId, setVisitId] = useState("");
   const [voices, setVoices] = useState([]);
   const visits = records.filter(visit => visit.status === "completed" && !visit.familyMemberId
@@ -48,6 +49,8 @@ export default function VisitCareGuide({ records }) {
       <h3>Your clinician’s care plan</h3>
       {summary.plan && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{summary.plan}</p>}
       <CareGuideSections guide={summary.careGuide} />
+      {summary.careGuide?.course?.sessions?.length > 0 && <VisitCareCourse
+        key={`${selected.type}:${selected.id}:${summary.version}`} visit={selected} owner={owner} />}
       <small>Approved on {new Date(summary.approvedAt).toLocaleDateString()}.</small>
       {voices.length > 0 && <div className="mp-actions">
         <Button variant="secondary" onClick={readPlan}><Volume2 className="shrink-0" size={18} aria-hidden="true" /> Read plan aloud</Button>
@@ -59,6 +62,10 @@ export default function VisitCareGuide({ records }) {
       <a className="mp-button mp-button--secondary" href="https://www.nhs.uk/live-well/exercise/sitting-exercises/" target="_blank" rel="noreferrer">Chair exercise photos (NHS)</a>
     </div>
     <p>Follow your own care plan for any diet or activity restrictions. For severe or sudden symptoms, seek urgent medical care.</p>
-    <Button to="/my-appointments" variant="secondary">Talk to a clinician</Button>
+    <div className="mp-actions">
+      <Button to="/my-appointments" variant="secondary">My appointments</Button>
+      <Button to="/doctors?specialty=Psychiatry" variant="secondary">Find mental health care</Button>
+      <a href="https://telemanas.mohfw.gov.in/services" target="_blank" rel="noreferrer">Mental health support in India</a>
+    </div>
   </Card>;
 }
